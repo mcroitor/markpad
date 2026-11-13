@@ -1503,6 +1503,11 @@ class MainWindowSmokeTest : public QObject {
     QVERIFY(window->setPagedMode(true));
     auto* canvas = window->continuousEditor()->canvas();
     QTest::qWait(50);
+    auto* zoomIn = action(window, "zoomInAction");
+    QVERIFY(zoomIn);
+    zoomIn->trigger();
+    QTest::qWait(50);
+    QVERIFY(window->continuousEditor()->pageZoom() > 1.0);
     QString projectionError;
     auto* projection = window->continuousEditor()->ensureProjection(
         window->session().snapshot(), &projectionError);
@@ -1568,6 +1573,37 @@ class MainWindowSmokeTest : public QObject {
     QVERIFY(!refused.success());
     QVERIFY(refused.overflow);
     QVERIFY(!QFileInfo::exists(overflowPath));
+  }
+
+  void pagedZoomScalesPageNotTypography() {
+    TestDialogs dialogs;
+    ApplicationController controller(dialogs);
+    auto* window = controller.newDocument();
+    window->editor()->setPlainText(
+        QStringLiteral("# Heading\n\nbody paragraph\n"));
+    QVERIFY(window->setPagedMode(true));
+    auto* canvas = window->continuousEditor()->canvas();
+    auto* rich = window->continuousEditor()->editor();
+    QTest::qWait(50);
+    const auto heading = rich->document()->find(QStringLiteral("Heading"));
+    QVERIFY(!heading.isNull());
+    const auto headingSize = heading.charFormat().fontPointSize();
+    const auto bodySize = rich->font().pointSize();
+    const auto pages = canvas->pageCount();
+    const auto width = canvas->pageRect(0).width();
+    auto* zoomIn = action(window, "zoomInAction");
+    QVERIFY(zoomIn);
+    zoomIn->trigger();
+    QTest::qWait(50);
+    QVERIFY(window->continuousEditor()->pageZoom() > 1.0);
+    const auto zoomedHeading =
+        rich->document()->find(QStringLiteral("Heading"));
+    QVERIFY(!zoomedHeading.isNull());
+    QCOMPARE(zoomedHeading.charFormat().fontPointSize(), headingSize);
+    QCOMPARE(rich->font().pointSize(), bodySize);
+    QCOMPARE(canvas->pageCount(), pages);
+    QVERIFY(canvas->pageRect(0).width() > width);
+    QVERIFY(dialogs.errors.empty());
   }
 
   void pagedModeLayoutAndSettings() {

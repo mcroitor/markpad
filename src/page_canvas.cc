@@ -24,6 +24,9 @@ namespace markpad {
 namespace {
 
 constexpr double kMmToPoints = 72.0 / 25.4;
+// Page layout is independent of the display. Screen scale and user zoom are
+// applied only while painting and hit-testing.
+constexpr qreal kLayoutScale = 96.0 / 72.0;
 
 qreal mm(double value, qreal scale) {
   return value * kMmToPoints * scale;
@@ -76,12 +79,31 @@ void PageCanvas::setPageSetup(const PageSetup& setup) {
 }
 
 void PageCanvas::setViewScale(qreal scale) {
-  if (scale <= 0.0) {
+  if (scale <= 0.0 || qFuzzyCompare(scale_, scale)) {
     return;
   }
   scale_ = scale;
-  refreshLayout();
+  updateScrollRange();
+  updateCurrentPage();
   viewport()->update();
+}
+
+void PageCanvas::setZoom(qreal zoom) {
+  if (zoom <= 0.0 || qFuzzyCompare(zoom_, zoom)) {
+    return;
+  }
+  zoom_ = zoom;
+  updateScrollRange();
+  ensureCursorVisible();
+  viewport()->update();
+}
+
+qreal PageCanvas::visualScale() const {
+  return scale_ * zoom_;
+}
+
+qreal PageCanvas::visualFactor() const {
+  return visualScale() / kLayoutScale;
 }
 
 void PageCanvas::setLayoutSuspended(bool suspended) {
@@ -106,11 +128,14 @@ void PageCanvas::paintSpecialCharacters(QPainter& painter) {
     return;
   }
   QFont specialFont = font();
-  specialFont.setPointSize(std::max(7, specialFont.pointSize() - 2));
+  specialFont.setPointSizeF(
+      std::max(7.0, (font().pointSizeF() - 2) * visualFactor()));
   painter.setFont(specialFont);
   QColor color = palette().color(QPalette::PlaceholderText);
   color.setAlpha(190);
   painter.setPen(color);
+  const auto factor = visualFactor();
+  const auto markRadius = std::max(1.0, 1.3 * factor);
   for (int page = 0; page < pageCount(); ++page) {
     if (!pageRect(page).intersects(viewport()->rect())) {
       continue;
@@ -141,19 +166,21 @@ void PageCanvas::paintSpecialCharacters(QPainter& painter) {
               blockRect.left() + line.x() + startX,
               blockRect.top() + line.y());
           const auto viewportPoint =
-              content.topLeft() - QPointF(0, documentTop) + documentPoint;
-          if (viewportPoint.y() < -line.height() ||
+              content.topLeft() +
+              (documentPoint - QPointF(0, documentTop)) * factor;
+          const auto lineHeight = line.height() * factor;
+          if (viewportPoint.y() < -lineHeight ||
               viewportPoint.y() > viewport()->height()) {
             return;
           }
           if (mark == QStringLiteral("\u00b7")) {
             painter.drawEllipse(
-                QPointF(viewportPoint.x() + (endX - startX) / 2.0,
-                        viewportPoint.y() + line.height() / 2.0),
-                1.3, 1.3);
+                QPointF(viewportPoint.x() + (endX - startX) * factor / 2.0,
+                        viewportPoint.y() + lineHeight / 2.0),
+                markRadius, markRadius);
           } else {
             painter.drawText(viewportPoint +
-                                 QPointF(0, line.height() - 2),
+                                 QPointF(0, lineHeight - 2),
                              mark);
           }
         };
@@ -189,11 +216,11 @@ void PageCanvas::refreshLayout() {
     return;
   }
 
-  const auto pageSize = PageLayoutEngine::pageSize(setup_, scale_);
-  const auto left = mm(setup_.marginLeftMm, scale_);
-  const auto right = mm(setup_.marginRightMm, scale_);
-  const auto top = mm(setup_.marginTopMm, scale_);
-  const auto bottom = mm(setup_.marginBottomMm, scale_);
+  const auto pageSize = PageLayoutEngine::pageSize(setup_, kLayoutScale);
+  const auto left = mm(setup_.marginLeftMm, kLayoutScale);
+  const auto right = mm(setup_.marginRightMm, kLayoutScale);
+  const auto top = mm(setup_.marginTopMm, kLayoutScale);
+  const auto bottom = mm(setup_.marginBottomMm, kLayoutScale);
   const auto contentWidth = pageSize.width() - left - right;
   {
     const QSignalBlocker blocker(document_);
@@ -202,7 +229,7 @@ void PageCanvas::refreshLayout() {
       document_->setTextWidth(contentWidth);
     }
   }
-  plan_ = PagePlanner::plan(*document_, setup_, scale_);
+  plan_ = PagePlanner::plan(*document_, setup_, kLayoutScale);
   const auto maximumPosition = std::max(0, document_->characterCount() - 1);
   if (cursor_.position() > maximumPosition) {
     cursor_.setPosition(maximumPosition);
@@ -239,7 +266,7 @@ void PageCanvas::refreshLayout() {
 void PageCanvas::updateScrollRange() {
   qreal total = 0.0;
   if (!pages_.empty()) {
-    total = pages_.back().top + pages_.back().height;
+    total = (pages_.back().top + pages_.back().height) * visualFactor();
   }
   const auto maximum = int(std::max(0.0, std::ceil(total - viewport()->height())));
   verticalScrollBar()->setRange(0, maximum);
@@ -259,21 +286,25 @@ QRectF PageCanvas::pageRect(int page) const {
   if (page < 0 || page >= int(pages_.size())) {
     return {};
   }
-  const auto pageSize = PageLayoutEngine::pageSize(setup_, scale_);
+  const auto factor = visualFactor();
+  const auto pageSize = PageLayoutEngine::pageSize(setup_, visualScale());
   const auto available = viewport()->width();
   const auto x = std::max(0.0, (available - pageSize.width()) / 2.0);
-  const auto y = pages_[size_t(page)].top - verticalScrollBar()->value();
-  return QRectF(x, y, pageSize.width(), pages_[size_t(page)].height);
+  const auto y =
+      pages_[size_t(page)].top * factor - verticalScrollBar()->value();
+  return QRectF(x, y, pageSize.width(),
+                pages_[size_t(page)].height * factor);
 }
 
 QRectF PageCanvas::contentRect(int page) const {
   if (page < 0 || page >= int(pages_.size())) {
     return {};
   }
-  return pageRect(page).adjusted(mm(setup_.marginLeftMm, scale_),
-                                 mm(setup_.marginTopMm, scale_),
-                                 -mm(setup_.marginRightMm, scale_),
-                                 -mm(setup_.marginBottomMm, scale_));
+  const auto scale = visualScale();
+  return pageRect(page).adjusted(mm(setup_.marginLeftMm, scale),
+                                 mm(setup_.marginTopMm, scale),
+                                 -mm(setup_.marginRightMm, scale),
+                                 -mm(setup_.marginBottomMm, scale));
 }
 
 int PageCanvas::pageAt(const QPointF& viewportPoint) const {
@@ -287,7 +318,7 @@ int PageCanvas::pageAt(const QPointF& viewportPoint) const {
 
 QPointF PageCanvas::documentPoint(const QPointF& viewportPoint, int page) const {
   const auto content = contentRect(page);
-  return viewportPoint - content.topLeft() +
+  return (viewportPoint - content.topLeft()) / visualFactor() +
          QPointF(0, pages_[size_t(page)].documentTop);
 }
 
@@ -297,8 +328,11 @@ QRectF PageCanvas::viewportRectForDocumentRect(const QRectF& rect,
     return {};
   }
   const auto content = contentRect(page);
-  return rect.translated(content.topLeft() -
-                         QPointF(0, pages_[size_t(page)].documentTop));
+  const auto factor = visualFactor();
+  const auto layoutPoint = rect.topLeft() -
+                           QPointF(0, pages_[size_t(page)].documentTop);
+  return QRectF(content.topLeft() + layoutPoint * factor,
+                rect.size() * factor);
 }
 
 int PageCanvas::documentPosition(const QPointF& viewportPoint) const {
@@ -345,8 +379,11 @@ void PageCanvas::paintEvent(QPaintEvent* event) {
     QAbstractScrollArea::paintEvent(event);
     return;
   }
+  const auto factor = visualFactor();
+  const auto scale = visualScale();
   QFont footer = font();
-  footer.setPointSize(std::max(7, font().pointSize() - 3));
+  footer.setPointSizeF(
+      std::max(7.0, (font().pointSizeF() - 3) * factor));
   painter.setFont(footer);
   for (int index = 0; index < pageCount(); ++index) {
     const auto sheet = pageRect(index);
@@ -360,13 +397,18 @@ void PageCanvas::paintEvent(QPaintEvent* event) {
     if (content.width() > 0.0 && content.height() > 0.0) {
       painter.save();
       painter.setClipRect(content);
-      painter.translate(content.topLeft() -
-                        QPointF(0, pages_[size_t(index)].documentTop));
+      painter.translate(content.topLeft());
+      painter.scale(factor, factor);
+      painter.translate(0, -pages_[size_t(index)].documentTop);
       QAbstractTextDocumentLayout::PaintContext context;
       context.palette = palette();
       context.cursorPosition = cursor_.position();
+      const auto contentHeight =
+          std::max(0.0, pages_[size_t(index)].height -
+                            mm(setup_.marginTopMm, kLayoutScale) -
+                            mm(setup_.marginBottomMm, kLayoutScale));
       context.clip = QRectF(0, pages_[size_t(index)].documentTop,
-                            content.width(), content.height());
+                            plan_.contentRect.width(), contentHeight);
       if (cursor_.hasSelection()) {
         QAbstractTextDocumentLayout::Selection selection;
         selection.cursor = cursor_;
@@ -379,11 +421,11 @@ void PageCanvas::paintEvent(QPaintEvent* event) {
       document_->documentLayout()->draw(&painter, context);
       painter.restore();
     }
-    if (mm(setup_.marginBottomMm, scale_) > 8.0) {
+    if (mm(setup_.marginBottomMm, scale) > 8.0) {
       painter.setPen(QPen(border));
       painter.drawText(
-          QRectF(sheet.left(), sheet.bottom() - mm(setup_.marginBottomMm, scale_),
-                 sheet.width(), mm(setup_.marginBottomMm, scale_)),
+          QRectF(sheet.left(), sheet.bottom() - mm(setup_.marginBottomMm, scale),
+                 sheet.width(), mm(setup_.marginBottomMm, scale)),
           Qt::AlignHCenter | Qt::AlignVCenter, QString::number(index + 1));
     }
   }
@@ -405,6 +447,9 @@ void PageCanvas::paintEvent(QPaintEvent* event) {
           QRectF(documentPoint, QSizeF(1, line.height())), page);
       if (viewportPoint.top() + viewportPoint.height() >= 0 &&
           viewportPoint.top() <= viewport()->height()) {
+        QFont preeditFont = font();
+        preeditFont.setPointSizeF(font().pointSizeF() * factor);
+        painter.setFont(preeditFont);
         painter.setPen(QPen(text));
         painter.drawText(viewportPoint.topLeft(), preedit_);
         painter.drawLine(viewportPoint.bottomLeft(),

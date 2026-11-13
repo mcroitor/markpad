@@ -123,7 +123,7 @@ class PageCanvasTest : public QObject {
 
   void oversizedBlockExtendsSheet() {
     QTextDocument document;
-    document.setHtml(QStringLiteral("<p style=\"font-size:300pt\">huge</p>"));
+    document.setHtml(QStringLiteral("<p style=\"font-size:1000pt\">huge</p>"));
     PageCanvas canvas;
     canvas.setViewScale(1.0);
     canvas.setDocument(&document);
@@ -135,6 +135,28 @@ class PageCanvasTest : public QObject {
     QVERIFY(!canvas.layoutWarning().isEmpty());
     const auto normal = PageLayoutEngine::pageSize(canvas.pageSetup(), 1.0);
     QVERIFY(canvas.pageRect(0).height() > normal.height());
+  }
+
+  void zoomScalesPageWithoutReflow() {
+    auto document = documentFor(200);
+    PageCanvas canvas;
+    canvas.setViewScale(1.0);
+    canvas.setDocument(document.get());
+    canvas.resize(1000, 800);
+    canvas.show();
+    QApplication::processEvents();
+    canvas.refreshLayout();
+    const int pages = canvas.pageCount();
+    const auto page = canvas.pageRect(0);
+    const auto textWidth = document->textWidth();
+    canvas.setZoom(2.0);
+    QCOMPARE(canvas.pageCount(), pages);
+    QCOMPARE(document->textWidth(), textWidth);
+    QVERIFY(qAbs(canvas.pageRect(0).width() - page.width() * 2.0) < 2.0);
+    QVERIFY(qAbs(canvas.pageRect(0).height() - page.height() * 2.0) < 2.0);
+    canvas.setViewScale(2.0);
+    QCOMPARE(canvas.pageCount(), pages);
+    QCOMPARE(document->textWidth(), textWidth);
   }
 
   void marginsChangePageCountAndKeepCursor() {

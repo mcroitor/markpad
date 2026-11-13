@@ -30,6 +30,8 @@ class PageCanvas final : public QAbstractScrollArea {
   PageSetup pageSetup() const { return setup_; }
   void setViewScale(qreal scale);
   qreal viewScale() const { return scale_; }
+  void setZoom(qreal zoom);
+  qreal zoom() const { return zoom_; }
 
   void refreshLayout();
   void setLayoutSuspended(bool suspended);
@@ -77,6 +79,8 @@ class PageCanvas final : public QAbstractScrollArea {
   int documentPosition(const QPointF& viewportPoint) const;
   QPointF documentPoint(const QPointF& viewportPoint, int page) const;
   QRectF viewportRectForDocumentRect(const QRectF& rect, int page) const;
+  qreal visualScale() const;
+  qreal visualFactor() const;
   int pageForBlock(int block) const;
   void updateScrollRange();
   void ensureCursorVisible();
@@ -91,6 +95,7 @@ class PageCanvas final : public QAbstractScrollArea {
   PagePlan plan_;
   std::vector<Sheet> pages_;
   qreal scale_ = 1.0;
+  qreal zoom_ = 1.0;
   qreal pageGap_ = 24.0;
   QString preedit_;
   bool dragging_ = false;

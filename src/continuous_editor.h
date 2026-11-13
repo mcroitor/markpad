@@ -86,6 +86,8 @@ class ContinuousEditor final : public QWidget {
   bool paged() const { return paged_; }
   void setPageSetup(const PageSetup& setup);
   PageSetup pageSetup() const { return pageSetup_; }
+  void setPageZoom(qreal zoom);
+  qreal pageZoom() const { return pageZoom_; }
   void setWysiwygStyle(const WysiwygStyle& style) { style_ = style; }
   void setNormalLineWrapMode(QTextEdit::LineWrapMode mode);
   void setShowSpecialCharacters(bool show);
@@ -212,6 +214,7 @@ class ContinuousEditor final : public QWidget {
   bool syncingCursor_ = false;
   bool showSpecialCharacters_ = false;
   PageSetup pageSetup_;
+  qreal pageZoom_ = 1.0;
   WysiwygStyle style_;
 };
 

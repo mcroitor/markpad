@@ -1561,6 +1561,7 @@ void ContinuousEditor::setPaged(bool paged) {
     canvas_->setDocument(editor_->document());
     canvas_->setPageSetup(pageSetup_);
     canvas_->setViewScale(editor_->viewScale());
+    canvas_->setZoom(pageZoom_);
     canvas_->setLayoutSuspended(false);
     editor_->hide();
     canvas_->show();
@@ -1581,6 +1582,13 @@ void ContinuousEditor::setPageSetup(const PageSetup& setup) {
   editor_->setPageSetup(setup);
   if (canvas_) {
     canvas_->setPageSetup(setup);
+  }
+}
+
+void ContinuousEditor::setPageZoom(qreal zoom) {
+  pageZoom_ = zoom;
+  if (canvas_) {
+    canvas_->setZoom(zoom);
   }
 }
 

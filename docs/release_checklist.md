@@ -45,7 +45,7 @@ Owner sign-off: ____________________  Date: __________
 - [x] HTML export opens and matches supported GFM structure from the Windows portable package. Evidence: `docs/qa/task_011/release-qa/export.html`.
 - [x] PDF export creates a readable file for a fixed fixture (automated suite).
 - [x] Microsoft Print to PDF produces a readable A4 PDF on Windows. Evidence: `docs/qa/task_011/print-to-pdf.pdf`.
-- [ ] Paged/PDF page-count parity measured on automated fixture (5/5 after Task 047); owner visual sign-off required.
+- [ ] Paged/PDF page-count parity measured on automated fixture (5/5 after Task 047); page-only zoom and PDF margin placement fixed in Task 059; owner visual sign-off required.
 - [x] Oversized-block overflow is visible/warned in the paged canvas; PDF and print refuse explicitly (automated). Evidence screenshots need refresh under Task 054/055.
 - [ ] Physical printer test: not run; no physical job was sent.
 - [ ] Linux CUPS/print-dialog test: not run; limitation recorded.
@@ -68,8 +68,9 @@ Owner sign-off: ____________________  Date: __________
 - Syntax highlighting and language pickers for code blocks are unsupported.
 - Auto Save is deferred.
 - Installer, signing and update channels are out of scope.
-- Paged/PDF parity is measured on automated fixtures after Tasks 047/054; owner
-  visual sign-off and refreshed screenshots are still required.
+- Paged/PDF parity uses a shared 96 DPI layout and single page margins after
+  Tasks 047/059; owner visual sign-off and refreshed screenshots are still
+  required.
 - Physical printer and Linux CUPS checks may remain unrun and must be documented if so.
 
 ## Release decision
@@ -110,8 +111,9 @@ Tracking: [Task 054](tasks/task_054.md), with the shared page plan and overflow
 contract from [Task 051](tasks/task_051.md). Status: paged mode now uses the
 editable `PageCanvas` backed by one QTextDocument and the shared PagePlan:
 centered sheets, page numbers, cross-sheet editing/selection, no spacer blocks,
-and an oversized block expands its sheet with a warning. Automated checks pass;
-owner visual re-review and refreshed screenshots remain required. Older
+and an oversized block expands its sheet with a warning. Page zoom is view-only
+and PDF/print use the same 100% layout. Automated checks pass; owner visual
+re-review and refreshed screenshots remain required. Older
 `docs/qa/task_044` screenshots predate the canvas.
 
 1. Page layout does not match the expected output. Each page must be seen as a page. Take a look to the Microsoft Word or PDF rendering as a reference for the expected layout.
@@ -122,7 +124,8 @@ owner visual re-review and refreshed screenshots remain required. Older
 Tracking: [Task 047](tasks/task_047.md). Status: PDF and print now render the
 shared PagePlan from the WYSIWYG projection; automated page count on the 140-
 paragraph fixture matches the canvas (5/5), A4/Letter MediaBox and text presence
-were checked, and overflow is refused without touching an existing file. Owner
+were checked, PDF margins are applied once (Task 059), and overflow is refused
+without touching an existing file. Paged zoom does not affect PDF output. Owner
 visual PDF review remains required.
 
 1. The exported PDF does not match the expected layout. Or page size is incorrect, or text size is incorrect. The PDF rendering must be equivalent to the expected layout as seen in the Paged WYSIWYG or other reference renderings.

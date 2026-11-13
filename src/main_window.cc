@@ -31,6 +31,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <algorithm>
+#include <memory>
 
 #include "continuous_editor.h"
 #include "page_canvas.h"
@@ -204,6 +205,31 @@ QCheckBox {
   color: #eeeeee;
 }
 )QSS");
+}
+
+std::unique_ptr<ContinuousEditor> renderExportProjection(
+    const Settings& settings, const DocumentSnapshot& snapshot,
+    QString* error) {
+  auto editor = std::make_unique<ContinuousEditor>();
+  editor->setWysiwygStyle(settings.wysiwyg);
+  QFont base = settings.editorFontFamily.trimmed().isEmpty()
+                   ? QFontDatabase::systemFont(QFontDatabase::FixedFont)
+                   : QFont(settings.editorFontFamily);
+  QFont font = settings.wysiwyg.bodyFontFamily.trimmed().isEmpty()
+                   ? base
+                   : QFont(settings.wysiwyg.bodyFontFamily);
+  font.setPointSize(std::max(1, settings.wysiwyg.bodyFontSize));
+  editor->editor()->setFont(font);
+  editor->setNormalLineWrapMode(settings.wordWrap ? QTextEdit::WidgetWidth
+                                                  : QTextEdit::NoWrap);
+  const auto renderError = editor->render(snapshot);
+  if (!renderError.isEmpty()) {
+    if (error) {
+      *error = renderError;
+    }
+    return nullptr;
+  }
+  return editor;
 }
 
 }  // namespace
@@ -793,7 +819,17 @@ bool MainWindow::saveDocumentAs() {
 bool MainWindow::exportPdf() {
   const auto snapshot = session_.snapshot();
   QString projectionError;
-  auto* projection = continuous_->ensureProjection(snapshot, &projectionError);
+  std::unique_ptr<ContinuousEditor> exportEditor;
+  QTextDocument* projection = nullptr;
+  if (pagedMode_) {
+    projection = continuous_->ensureProjection(snapshot, &projectionError);
+  } else {
+    exportEditor =
+        renderExportProjection(settings_, snapshot, &projectionError);
+    if (exportEditor) {
+      projection = exportEditor->editor()->document();
+    }
+  }
   if (!projection) {
     dialogs_.showError(this, projectionError);
     return false;
@@ -850,7 +886,17 @@ bool MainWindow::printDocument() {
     return false;
   }
   QString projectionError;
-  auto* projection = continuous_->ensureProjection(snapshot, &projectionError);
+  std::unique_ptr<ContinuousEditor> exportEditor;
+  QTextDocument* projection = nullptr;
+  if (pagedMode_) {
+    projection = continuous_->ensureProjection(snapshot, &projectionError);
+  } else {
+    exportEditor =
+        renderExportProjection(settings_, snapshot, &projectionError);
+    if (exportEditor) {
+      projection = exportEditor->editor()->document();
+    }
+  }
   if (!projection) {
     dialogs_.showError(this, projectionError);
     return false;
@@ -902,6 +948,7 @@ QString MainWindow::text(const QString& key, const QString& fallback) const {
 }
 
 bool MainWindow::applySettings(const Settings& settings, QString* error) {
+  settings_ = settings;
   QPalette palette = QApplication::style()->standardPalette();
   if (settings.theme == Theme::kDark) {
     const QColor window(45, 45, 48);
@@ -934,8 +981,9 @@ bool MainWindow::applySettings(const Settings& settings, QString* error) {
       std::max(1, qRound(settings.editorFontSize * zoom_)));
   editor_->setFont(font);
   auto wysiwygStyle = settings.wysiwyg;
-  const auto scaledSize = [this](int size) {
-    return std::max(1, qRound(size * zoom_));
+  const auto wysiwygZoom = pagedMode_ ? 1.0 : zoom_;
+  const auto scaledSize = [wysiwygZoom](int size) {
+    return std::max(1, qRound(size * wysiwygZoom));
   };
   wysiwygStyle.bodyFontSize = scaledSize(wysiwygStyle.bodyFontSize);
   wysiwygStyle.codeFontSize = scaledSize(wysiwygStyle.codeFontSize);
@@ -944,6 +992,7 @@ bool MainWindow::applySettings(const Settings& settings, QString* error) {
     size = scaledSize(size);
   }
   continuous_->setWysiwygStyle(wysiwygStyle);
+  continuous_->setPageZoom(pagedMode_ ? zoom_ : 1.0);
   QFont continuousFont =
       settings.wysiwyg.bodyFontFamily.trimmed().isEmpty()
           ? font
@@ -1462,6 +1511,12 @@ bool MainWindow::setContinuousMode(bool enabled) {
   const auto projection = project(raw);
   bool exact = true;
   if (enabled) {
+    QString styleError;
+    if (!applySettings(settings_, &styleError)) {
+      dialogs_.showError(this, styleError);
+      refreshState();
+      return false;
+    }
     const auto error = continuous_->render(snapshot);
     if (!error.isEmpty()) {
       dialogs_.showError(this, error);
@@ -1541,7 +1596,11 @@ bool MainWindow::setPagedMode(bool enabled) {
     pagedMode_ = false;
   }
   continuous_->setPaged(enabled);
-  continuous_->setPageSetup(settings_.page);
+  QString settingsError;
+  if (!applySettings(settings_, &settingsError)) {
+    dialogs_.showError(this, settingsError);
+    return false;
+  }
   refreshState();
   if (enabled && !continuous_->layoutWarning().isEmpty()) {
     statusBar()->showMessage(continuous_->layoutWarning(), 10000);

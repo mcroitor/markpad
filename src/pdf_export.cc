@@ -130,11 +130,14 @@ bool paintPlan(QPainter& painter, Device& device, QTextDocument& document,
     if (paint.width() <= 0 || paint.height() <= 0) {
       return false;
     }
+    // QPdfWriter/QPrinter already place the painter at the top-left of the
+    // printable area. Only scale to its size; adding paint.topLeft() would
+    // apply page margins twice.
+    const QRect target(QPoint(0, 0), paint.size());
     painter.save();
-    painter.setClipRect(paint);
-    painter.translate(paint.topLeft());
-    painter.scale(paint.width() / plan.contentRect.width(),
-                  paint.height() / plan.contentRect.height());
+    painter.setClipRect(target);
+    painter.scale(target.width() / plan.contentRect.width(),
+                  target.height() / plan.contentRect.height());
     QAbstractTextDocumentLayout::PaintContext context;
     context.clip = QRectF(0, plan.pages[index].documentTop,
                           plan.contentRect.width(), plan.contentRect.height());

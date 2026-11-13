@@ -87,4 +87,7 @@ edit и возврат в continuous mode сохраняют документ.
 Ограничения: системная OS IME и native visual QA не проверены (только offscreen
 и Qt input events); `QAccessibleTextInterface` не реализован; copy/cut/paste
 через canvas не покрыты отдельным тестом; старые paged-методы PageTextEdit не
-удалены; PDF всё ещё использует независимый путь (Task 047).
+удалены. PDF parity завершена в Task 047.
+
+Follow-up [Task 059](task_059.md): layout canvas зафиксирован на 96 DPI, экранный
+DPI и zoom стали view-only, PDF/print используют unscaled projection.

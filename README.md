@@ -271,16 +271,20 @@ numbers and an overflow warning where needed.
 - Page sizes: A4, Letter and Legal.
 - Orientation: portrait or landscape.
 - Configurable margins; page counts and current page are shown in the status bar.
-- Page geometry scales to screen DPI. Body paragraphs are justified; headings,
-  code and table cells retain their own alignment.
+- Page sheets scale to screen DPI; the underlying text layout uses a fixed
+  96 DPI and is not reflowed by screen scale or zoom. Body paragraphs are
+  justified; headings, code and table cells retain their own alignment.
 - Tables and fenced code blocks are placed as whole page units.
 - The paged canvas uses one editable `QTextDocument` and the shared `PagePlan`.
   Pages do not add spacer blocks or change document formatting.
 - Editing and selection work across page sheets.
 - An oversized block expands its sheet with an explicit warning instead of being
   clipped. A too-wide block is also reported.
+- Zoom scales the displayed page only. Document layout, font sizes, page count and
+  PDF output are unchanged; PDF is always exported at the 100% page layout.
 - Page layout and PDF use the same plan, so page count and block order match on
-  supported fixtures.
+  supported fixtures. PDF content is drawn inside the configured margins without
+  applying them twice.
 
 The paged canvas uses the native `QTextCursor` for keyboard and selection, but a
 full `QAccessibleTextInterface` is not implemented yet. System IME and native
@@ -290,7 +294,8 @@ See [Task 054](docs/tasks/task_054.md) for the current page canvas,
 [Task 044](docs/tasks/task_044.md) for the earlier page-sheet presentation, and
 [Task 006](docs/tasks/task_006.md) for the original paged mode. Task 054 replaced
 the spacer/margin-based page surface with the shared `PagePlan`; Task 047 aligned
-PDF and print with the same plan.
+PDF and print with the same plan; Task 059 made zoom view-only and fixed PDF
+margin placement.
 
 ### Export and printing
 
@@ -314,6 +319,7 @@ paged canvas.
 
 - Page size, margins, typography, block order and page breaks follow the paged
   layout.
+- Paged zoom is view-only; exported PDF and print always use the 100% layout.
 - An oversized or too-wide block is refused with an explicit error instead of
   being clipped or split.
 - Raw HTML remains inert; unsafe content and external resources are not

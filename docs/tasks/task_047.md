@@ -87,3 +87,13 @@ paged canvas и PDF дают одинаковые 5 страниц на fixture 
 Внешняя проверка MiKTeX `pdfinfo`/`pdftotext`: A4 595x842, 5 страниц, извлекаемый
 текст присутствует. Native visual PDF review и реальная печать не выполнялись;
 pixel-perfect не заявлен, структурная parity на проверенных fixtures достигнута.
+
+### Follow-up: поля PDF и page-only zoom (Task 059)
+
+- PDF painter больше не сдвигается на `paintRect.topLeft()`; поля страницы
+  применялись дважды. Внешняя проверка `pdftotext -bbox` показывает начало
+  текста x≈56.64 pt/y≈55.95 pt при поле 20 мм вместо ≈113 pt.
+- Layout canvas всегда выполняется при 96 DPI; экранный DPI и пользовательский
+  zoom применяются только к отображению. Zoom в paged-режиме не меняет font
+  sizes/reflow/page count, а PDF всегда экспортируется в 100% layout.
+- После исправлений: Windows UCRT64 — CTest 9/9; Ubuntu WSL — CTest 8/8.
