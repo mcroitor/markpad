@@ -204,6 +204,10 @@ int main(int argc, char** argv) {
   Check(math.formulas.size() == 9 && math.fallback == 3 &&
             math.html.count("<img") == 6,
         "V06 math");
+  in.source = "$\\sin{x}$ and $a/b$";
+  auto functions = Render(in);
+  Check(functions.fallback == 0 && functions.html.count("<img") == 2,
+        "V06 TeXRender functions and division");
   in.source = QString::fromUtf8(Read("math-limit.md"));
   auto limit = Render(in);
   Check(limit.formulas.size() == 2 && limit.fallback == 1 &&
