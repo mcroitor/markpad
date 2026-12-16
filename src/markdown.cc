@@ -1,0 +1,1020 @@
+#include "markdown.h"
+
+#include <cmark-gfm-core-extensions.h>
+#include <texrender/render.h>
+
+#include <QAbstractTextDocumentLayout>
+#include <QBuffer>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QFontDatabase>
+#include <QImageReader>
+#include <QPainter>
+#include <QRegularExpression>
+#include <QSvgRenderer>
+#include <QTextBlock>
+#include <QTextCursor>
+#include <QTextTable>
+#include <QUrl>
+#include <QXmlStreamReader>
+#include <algorithm>
+#include <mutex>
+
+using Node = cmark_node;
+namespace {
+std::mutex parser_mutex;
+using Tree = std::unique_ptr<Node, decltype(&cmark_node_free)>;
+
+// Both the visible document and prospective code edits use the same grammar.
+// Hold parser_mutex while working with the shared GFM extensions.
+Tree ParseGfm(const QByteArray& raw) {
+  cmark_gfm_core_extensions_ensure_registered();
+  auto* parser = cmark_parser_new(CMARK_OPT_DEFAULT);
+  for (auto name : {"table", "strikethrough", "autolink", "tasklist"})
+    cmark_parser_attach_syntax_extension(parser,
+                                         cmark_find_syntax_extension(name));
+  cmark_parser_feed(parser, raw.constData(), raw.size());
+  Tree tree(cmark_parser_finish(parser), cmark_node_free);
+  cmark_parser_free(parser);
+  return tree;
+}
+QString Kind(Node* n) {
+  return QString::fromLatin1(cmark_node_get_type_string(n));
+}
+QString Literal(Node* n) {
+  return QString::fromUtf8(cmark_node_get_literal(n));
+}
+QString Label(Node* node) {
+  QString out = Literal(node);
+  for (auto* n = cmark_node_first_child(node); n; n = cmark_node_next(n))
+    out += Label(n);
+  return out;
+}
+QString SafeUrl(const QString& raw) {
+  if (raw.contains(QRegularExpression("[\\x00-\\x20\\x7f]"))) return {};
+  QUrl url(raw, QUrl::StrictMode);
+  if (!url.isValid()) return {};
+  if (raw.startsWith('#') || url.scheme() == "mailto" ||
+      ((url.scheme() == "https" || url.scheme() == "http") &&
+       !url.host().isEmpty()))
+    return url.toString(QUrl::FullyEncoded).toHtmlEscaped();
+  return {};
+}
+// Only self-contained static drawings enter the renderer. The rest of the
+// application (including standalone HTML) receives pixels, never SVG markup.
+QImage StaticSvg(const QString& path) {
+  QFile file(path);
+  constexpr int limit = 4 * 1024 * 1024;
+  if (!file.open(QIODevice::ReadOnly) || file.size() > limit) return {};
+  const auto bytes = file.read(limit + 1);
+  if (bytes.size() > limit) return {};
+  QXmlStreamReader xml(bytes);
+  static const QSet<QString> shapes{
+      "svg",      "g",       "rect",           "circle",
+      "ellipse",  "path",    "line",           "polygon",
+      "polyline", "text",    "tspan",          "title",
+      "desc",     "defs",    "linearGradient", "radialGradient",
+      "stop",     "clipPath"};
+  bool root = false;
+  while (!xml.atEnd()) {
+    auto token = xml.readNext();
+    if (token == QXmlStreamReader::DTD ||
+        token == QXmlStreamReader::ProcessingInstruction ||
+        token == QXmlStreamReader::EntityReference)
+      return {};
+    if (!xml.isStartElement()) continue;
+    if ((!root && xml.name() != u"svg") ||
+        !shapes.contains(xml.name().toString()))
+      return {};
+    root = true;
+    for (const auto& attr : xml.attributes()) {
+      const auto name = attr.name().toString().toLower();
+      if (name.startsWith("on") || name == "href" || name == "src" ||
+          name == "base")
+        return {};
+    }
+  }
+  if (!root || xml.hasError()) return {};
+  QSvgRenderer renderer;
+  renderer.setAnimationEnabled(false);
+  if (!renderer.load(bytes) || renderer.animated()) return {};
+  auto size = renderer.defaultSize();
+  if (size.isEmpty()) return {};
+  if (qMax(size.width(), size.height()) > 4096)
+    size.scale(4096, 4096, Qt::KeepAspectRatio);
+  const int density = qMax(size.width(), size.height()) <= 2048 ? 2 : 1;
+  QImage image(size * density, QImage::Format_ARGB32_Premultiplied);
+  if (image.isNull()) return {};
+  image.fill(Qt::transparent);
+  QPainter painter(&image);
+  renderer.render(&painter);
+  painter.end();
+  image.setDevicePixelRatio(density);
+  return image;
+}
+
+QImage Resource(const Input& in, QString path) {
+  if (path.startsWith("//") || path.startsWith("\\\\") ||
+      (QDir::isRelativePath(path) && !QUrl(path).scheme().isEmpty()))
+    return {};
+  path = QUrl::fromPercentEncoding(path.toUtf8());
+  if (path.startsWith("//") || path.startsWith("\\\\")) return {};
+  QString base =
+      in.path.isEmpty() ? QString() : QFileInfo(in.path).canonicalPath();
+  if (QDir::isRelativePath(path) && base.isEmpty()) return {};
+  QFileInfo file(QDir(base), path);
+  QString resolved = file.canonicalFilePath();
+  if (resolved.isEmpty() || !file.isFile()) return {};
+  if (!in.allowed.contains(resolved) &&
+      (base.isEmpty() || !resolved.startsWith(base + "/")))
+    return {};
+  if (file.suffix().compare("svg", Qt::CaseInsensitive) == 0)
+    return StaticSvg(resolved);
+  QImageReader reader(resolved);
+  reader.setDecideFormatFromContent(true);
+  auto type = reader.format().toLower();
+  if (type != "png" && type != "jpeg") return {};
+  return reader.read();
+}
+QFont Pixels(QFont f) {
+  if (f.pointSizeF() > 0) f.setPixelSize(qRound(f.pointSizeF()));
+  f.setHintingPreference(QFont::PreferNoHinting);
+  return f;
+}
+
+// Shared by rendering and prospective edits so formula bodies can never
+// become block delimiters in only one of the two syntax trees.
+class ParsedSource {
+ public:
+  explicit ParsedSource(const QString& source) : s(source), utf(s.toUtf8()) {
+    starts.append(0);
+    for (int i = 0; i < utf.size(); ++i)
+      if (utf[i] == '\n') starts.append(i + 1);
+    offsets.resize(utf.size() + 1);
+    int p = 0;
+    for (int i = 0; i < s.size(); ++i) {
+      int n = s[i].isHighSurrogate()  ? 4
+              : s[i].unicode() < 128  ? 1
+              : s[i].unicode() < 2048 ? 2
+                                      : 3;
+      for (int j = 0; j < n && p < utf.size(); ++j) offsets[p++] = i;
+      if (n == 4) ++i;
+    }
+    offsets.last() = s.size();
+  }
+  Tree Parse(QList<Formula>& formulas) const {
+    auto root = ParseGfm(utf);
+    Scan(root.get(), formulas);
+    QByteArray masked = utf;
+    for (const auto& f : formulas) {
+      int first = std::lower_bound(offsets.begin(), offsets.end(), f.source.a) -
+                  offsets.begin();
+      for (int j = first; j < masked.size() && offsets[j] < f.source.b; ++j)
+        if (masked[j] != '\n') masked[j] = '\x01';
+    }
+    if (!formulas.empty()) root = ParseGfm(masked);
+    return root;
+  }
+
+  QString Title(Node* node, const QList<Formula>& formulas) const {
+    QString title = Label(node);
+    if (!title.contains(QChar(1))) return title;
+    const auto heading = Range(node);
+    qsizetype from = 0;
+    for (const auto& formula : formulas) {
+      if (formula.source.a >= heading.b) break;
+      if (formula.source.a < heading.a || formula.source.b > heading.b)
+        continue;
+      auto raw = s.mid(formula.source.a, formula.source.b - formula.source.a);
+      // Masking preserved UTF-8 byte lengths, not QString lengths.
+      const auto bytes = raw.toUtf8().size();
+      const auto start = title.indexOf(QString(bytes, QChar(1)), from);
+      if (start < 0) continue;
+      title.replace(start, bytes, raw);
+      from = start + raw.size();
+    }
+    return title;
+  }
+
+  QList<OutlineEntry> Outline() const {
+    std::lock_guard guard(parser_mutex);
+    QList<Formula> formulas;
+    auto root = Parse(formulas);
+    QList<OutlineEntry> result;
+    int last_link = 0;
+    std::unique_ptr<cmark_iter, decltype(&cmark_iter_free)> it(
+        cmark_iter_new(root.get()), cmark_iter_free);
+    while (auto event = cmark_iter_next(it.get())) {
+      if (event == CMARK_EVENT_DONE) break;
+      if (event != CMARK_EVENT_ENTER) continue;
+      auto* n = cmark_iter_get_node(it.get());
+      auto type = cmark_node_get_type(n);
+      OutlineEntry entry{};
+      if (type == CMARK_NODE_HEADING) {
+        entry.kind = OutlineEntry::Heading;
+        entry.level = cmark_node_get_heading_level(n);
+        entry.label = Title(n, formulas).simplified();
+      } else if (type == CMARK_NODE_IMAGE || type == CMARK_NODE_LINK) {
+        entry.kind =
+            type == CMARK_NODE_IMAGE ? OutlineEntry::Image : OutlineEntry::Link;
+        entry.destination = QString::fromUtf8(cmark_node_get_url(n));
+        entry.label = Title(n, formulas).simplified();
+        if (entry.label.isEmpty()) entry.label = entry.destination;
+      } else if (Kind(n) == "table") {
+        entry.kind = OutlineEntry::Table;
+      } else
+        continue;
+      entry.end = Range(n).b;
+      // Setext headings can end at column zero of the following blank line.
+      while (entry.end > 0 && s[entry.end - 1] == '\n') --entry.end;
+      if (type == CMARK_NODE_LINK) {
+        // The GFM email autolinker can create nodes without source columns.
+        if (!cmark_node_get_start_line(n)) {
+          auto* parent = cmark_node_parent(n);
+          while (parent && !cmark_node_get_start_line(parent))
+            parent = cmark_node_parent(parent);
+          if (!parent || entry.label.isEmpty()) continue;
+          auto scope = Range(parent);
+          auto at = s.indexOf(entry.label, qMax(last_link, scope.a));
+          if (at < 0 || at + entry.label.size() > scope.b) continue;
+          entry.end = at + entry.label.size();
+        }
+        last_link = entry.end;
+      }
+      result.append(std::move(entry));
+    }
+    return result;
+  }
+
+ protected:
+  const QString& s;
+  QByteArray utf;
+  QList<int> starts, offsets;
+  Selection Range(Node* node) const {
+    auto at = [&](int line, int column) {
+      int b = starts.value(line - 1, 0) + qMax(0, column);
+      return offsets.value(b, s.size());
+    };
+    int a = at(cmark_node_get_start_line(node),
+               cmark_node_get_start_column(node) - 1);
+    int b = at(cmark_node_get_end_line(node), cmark_node_get_end_column(node));
+    return {a, qMax(a, b)};
+  }
+
+ private:
+  void Scan(Node* root, QList<Formula>& formulas) const {
+    QVector<bool> literal(s.size() + 1);
+    auto* it = cmark_iter_new(root);
+    while (auto event = cmark_iter_next(it)) {
+      if (event == CMARK_EVENT_DONE) break;
+      if (event != CMARK_EVENT_ENTER) continue;
+      auto* n = cmark_iter_get_node(it);
+      QString kind = Kind(n);
+      auto r = Range(n);
+      if (kind == "code" || kind == "code_block" || kind == "html_block" ||
+          kind == "html_inline" || kind == "image")
+        std::fill(literal.begin() + r.a, literal.begin() + r.b, true);
+      if (kind == "link") {
+        auto* last = cmark_node_last_child(n);
+        if (last)
+          std::fill(literal.begin() + qBound(r.a, Range(last).b, r.b),
+                    literal.begin() + r.b, true);
+      }
+    }
+    cmark_iter_free(it);
+    static const QRegularExpression display(
+        R"((?m)^ *\$\$ *\n([\s\S]*?)\n *\$\$ *$)");
+    auto matches = display.globalMatch(s);
+    while (matches.hasNext()) {
+      auto m = matches.next();
+      int a = m.capturedStart(), b = m.capturedEnd();
+      if (literal[a]) continue;
+      formulas.append(
+          {{a, b}, {int(m.capturedStart(1)), int(m.capturedEnd(1))}, {}, true});
+      std::fill(literal.begin() + a, literal.begin() + b, true);
+    }
+    auto escaped = [&](int n) {
+      int p = n;
+      while (p && s[p - 1] == '\\') --p;
+      return (n - p) % 2;
+    };
+    int open = -1;
+    for (int i = 0; i < s.size(); ++i) {
+      if (literal[i] || s[i] == '\n') {
+        open = -1;
+        continue;
+      }
+      if (s[i] != '$' || escaped(i)) continue;
+      if (open >= 0 && i > open + 1 && !s[i - 1].isSpace() &&
+          (i + 1 == s.size() || !s[i + 1].isDigit())) {
+        formulas.append({{open, i + 1}, {open + 1, i}, {}, false});
+        open = -1;
+      } else
+        open =
+            i + 1 < s.size() && !s[i + 1].isSpace() && s[i + 1] != '$' ? i : -1;
+    }
+    std::sort(formulas.begin(), formulas.end(),
+              [](auto& a, auto& b) { return a.source.a < b.source.a; });
+  }
+};
+
+class Builder : private ParsedSource {
+ public:
+  explicit Builder(const Input& input) : ParsedSource(input.source), in(input) {
+    result.doc = std::make_unique<QTextDocument>();
+    auto& doc = *result.doc;
+    doc.setUndoRedoEnabled(false);
+    doc.setDocumentMargin(0);
+    doc.setDefaultFont(Pixels(in.style.fonts[0]));
+    doc.setUseDesignMetrics(true);
+    auto size = in.style.page.paintRectPoints().size();
+    if (in.width) size = QSize(in.width, -1);
+    doc.setPageSize(size);
+    cur = QTextCursor(&doc);
+    doc.setLayoutEnabled(false);
+  }
+  Rendered Run() {
+    std::lock_guard guard(parser_mutex);
+    auto root = Parse(result.formulas);
+    // Page destinations and headings must come from the same final tree.
+    if (in.style.contents && !in.width) Index(root.get());
+    result.html =
+        "<!doctype html><html lang=\"en\"><head><meta "
+        "charset=\"utf-8\"><title>Markpad</title></head><body>";
+    Children(root.get(), {});
+    result.html += "</body></html>";
+    Finalize();
+    return std::move(result);
+  }
+
+ private:
+  const Input& in;
+  Rendered result;
+  QTextCursor cur;
+  bool first = true, pending_break = false;
+  int depth = 0, quote = 0;
+  QString prefix;
+  QList<QTextBlock> toc, heads;
+  QStringList titles;
+  QHash<QString, QImage> images;
+  QHash<QString, double> baselines;
+  void Block(int level = 0, bool center = false) {
+    QTextBlockFormat bf;
+    bf.setHeadingLevel(level);
+    bf.setAlignment(center ? Qt::AlignHCenter : in.style.alignment);
+    bf.setBottomMargin(in.style.spacing);
+    bf.setLeftMargin(quote * 18 + qMax(0, depth - 1) * 16);
+    bf.setTextIndent(in.style.indent);
+    bf.setLineHeight(in.style.leading, QTextBlockFormat::ProportionalHeight);
+    if (!first && pending_break && !in.width)
+      bf.setPageBreakPolicy(QTextFormat::PageBreak_AlwaysBefore);
+    pending_break = false;
+    if (first)
+      cur.setBlockFormat(bf);
+    else
+      cur.insertBlock(bf, QTextCharFormat());
+    first = false;
+    if (!prefix.isEmpty()) {
+      cur.insertText(prefix);
+      prefix.clear();
+    }
+  }
+  void Index(Node* root) {
+    auto* it = cmark_iter_new(root);
+    while (auto event = cmark_iter_next(it)) {
+      if (event == CMARK_EVENT_DONE) break;
+      auto* n = cmark_iter_get_node(it);
+      if (event != CMARK_EVENT_ENTER ||
+          cmark_node_get_type(n) != CMARK_NODE_HEADING)
+        continue;
+      Block();
+      titles.append(Title(n, result.formulas));
+      cur.insertText(titles.last() + "   …");
+      toc.append(cur.block());
+    }
+    pending_break = !toc.isEmpty();
+    cmark_iter_free(it);
+  }
+  void Finalize() {
+    auto& doc = *result.doc;
+    doc.setLayoutEnabled(true);
+    auto* layout = doc.documentLayout();
+    if (!in.width) {
+      if (doc.pageSize().height() < 16 || doc.pageSize().width() < 20) {
+        result.error = QCoreApplication::translate(
+            "Markdown", "The printable area is too small.");
+        return;
+      }
+      for (int pass = 0; pass < 12; ++pass) {
+        bool changed = false;
+        for (auto& head : heads) {
+          if (!head.next().isValid()) continue;
+          auto h = layout->blockBoundingRect(head);
+          auto next = layout->blockBoundingRect(head.next());
+          auto height = doc.pageSize().height();
+          if (int(h.top() / height) != int(next.top() / height) &&
+              h.height() + 20 < height &&
+              !head.blockFormat().pageBreakPolicy().testFlag(
+                  QTextFormat::PageBreak_AlwaysBefore)) {
+            QTextCursor c(head);
+            auto fmt = c.blockFormat();
+            fmt.setPageBreakPolicy(QTextFormat::PageBreak_AlwaysBefore);
+            c.setBlockFormat(fmt);
+            changed = true;
+          }
+        }
+        for (int i = 0; i < qMin(toc.size(), heads.size()); ++i) {
+          int page = 1 + int(layout->blockBoundingRect(heads[i]).top() /
+                             doc.pageSize().height());
+          QString title = titles[i] + "   " + QString::number(page);
+          if (title == toc[i].text()) continue;
+          QTextCursor c(toc[i]);
+          c.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+          int delta = title.size() - c.selectedText().size();
+          c.insertText(title);
+          for (auto& span : result.spans) {
+            span.visual.a += delta;
+            span.visual.b += delta;
+          }
+          changed = true;
+        }
+        if (!changed) break;
+        // Replacing early TOC blocks invalidates the tail of Qt's lazy layout.
+        // Complete a full pass before measuring the new heading destinations.
+        doc.markContentsDirty(0, doc.characterCount());
+        layout->documentSize();
+        if (pass == 11)
+          result.error = QCoreApplication::translate(
+              "Markdown", "Page destinations did not stabilize.");
+      }
+    }
+    layout->documentSize();
+    for (auto b = doc.begin(); b.isValid(); b = b.next()) {
+      if (b.length() > 1 && b.layout()->lineCount() == 0) {
+        result.error = QCoreApplication::translate(
+                           "Markdown", "Missing layout for block %1")
+                           .arg(b.blockNumber() + 1);
+        break;
+      }
+    }
+  }
+  void TextRun(QString text, Selection r, QTextCharFormat fmt,
+               QString kind = "text") {
+    if (text.isEmpty()) return;
+    int pos = cur.position();
+    // A page break applies only to the first line of a multiline literal.
+    auto block = cur.blockFormat();
+    if (text.contains('\n') &&
+        block.pageBreakPolicy().testFlag(QTextFormat::PageBreak_AlwaysBefore)) {
+      block.setPageBreakPolicy(QTextFormat::PageBreak_Auto);
+      const auto lines = text.split('\n');
+      for (int i = 0; i < lines.size(); ++i) {
+        if (i) cur.insertBlock(block, fmt);
+        cur.insertText(lines[i], fmt);
+      }
+    } else
+      cur.insertText(text, fmt);
+    result.spans.append({r,
+                         {pos, cur.position()},
+                         kind,
+                         text == QStringView(s).mid(r.a, r.b - r.a)});
+    result.html += text.toHtmlEscaped();
+  }
+  void Picture(const QImage& image, const QString& alt, Selection r,
+               double factor, double baseline = 0) {
+    int pos = cur.position();
+    auto name = "markpad:" + QString::number(image.cacheKey());
+    auto& doc = *result.doc;
+    doc.addResource(QTextDocument::ImageResource, QUrl(name), image);
+    QTextImageFormat format;
+    format.setName(name);
+    format.setToolTip(alt);
+    factor = qMin(factor, doc.pageSize().width() / image.width());
+    if (!in.width)
+      factor = qMin(factor, (doc.pageSize().height() - 12) / image.height());
+    format.setWidth(image.width() * factor);
+    format.setHeight(image.height() * factor);
+    if (baseline > 0) {
+      format.setVerticalAlignment(QTextCharFormat::AlignBaseline);
+      format.setBaselineOffset(-100. * (image.height() - baseline) * factor /
+                               qMax(1, doc.defaultFont().pixelSize()));
+    }
+    cur.insertImage(format);
+    result.spans.append(
+        {r, {pos, cur.position()}, baseline ? "formula" : "image", false});
+    if (in.export_html) {
+      QByteArray data;
+      QBuffer buffer(&data);
+      buffer.open(QIODevice::WriteOnly);
+      image.save(&buffer, "PNG");
+      result.html += "<img alt=\"" + alt.toHtmlEscaped() +
+                     "\" src=\"data:image/png;base64," +
+                     QString::fromLatin1(data.toBase64()) + "\">";
+    }
+  }
+  void Equation(Formula& f, QTextCharFormat fmt) {
+    auto body = s.mid(f.body.a, f.body.b - f.body.a);
+    if (!images.contains(body)) {
+      double base = 0;
+      auto image = Math(body, f.error, base);
+      if (!image.isNull()) {
+        images.insert(body, image);
+        baselines.insert(body, base);
+      }
+    }
+    auto raw = s.mid(f.source.a, f.source.b - f.source.a);
+    if (!images.contains(body)) {
+      ++result.fallback;
+      fmt.setForeground(Qt::darkRed);
+      fmt.setToolTip(f.error);
+      result.warnings << f.error;
+      TextRun(raw, f.source, fmt, "formula");
+    } else
+      Picture(images[body], raw, f.source, in.style.fonts[0].pointSizeF() / 32.,
+              baselines[body]);
+  }
+  void Inline(Node* n, QTextCharFormat fmt) {
+    auto range = Range(n);
+    auto start = range.a;
+    auto it = std::lower_bound(
+        result.formulas.begin(), result.formulas.end(), start,
+        [](const Formula& f, int offset) { return f.source.b <= offset; });
+    if (it == result.formulas.end() || it->source.a >= range.b) {
+      TextRun(Literal(n), range, fmt);
+      return;
+    }
+    // cmark already decoded entities and punctuation escapes. Locate the
+    // masked bytes in that decoded text, while retaining original offsets.
+    auto decoded = Literal(n);
+    int consumed = 0;
+    for (; it != result.formulas.end() && it->source.a < range.b; ++it) {
+      auto overlap =
+          s.mid(qMax(start, it->source.a),
+                qMin(range.b, it->source.b) - qMax(start, it->source.a));
+      int count = overlap.toUtf8().size();
+      int marker = decoded.indexOf(QString(count, QChar(1)), consumed);
+      if (marker < 0) {
+        TextRun(s.mid(start, range.b - start), {start, range.b}, fmt);
+        return;
+      }
+      if (it->source.a >= start) {
+        TextRun(decoded.mid(consumed, marker - consumed), {start, it->source.a},
+                fmt);
+        Equation(*it, fmt);
+      }
+      consumed = marker + count;
+      start = it->source.b;
+    }
+    if (start < range.b) TextRun(decoded.mid(consumed), {start, range.b}, fmt);
+  }
+  void Table(Node* node, QTextCharFormat fmt) {
+    int cols = cmark_gfm_extensions_get_table_columns(node), rows = 0;
+    auto align = cmark_gfm_extensions_get_table_alignments(node);
+    for (auto* r = cmark_node_first_child(node); r; r = cmark_node_next(r))
+      ++rows;
+    if (cols <= 0 || rows <= 0 || qint64(cols) * rows > 1000000) {
+      result.error = QCoreApplication::translate(
+          "Markdown", "Table exceeds layout limits.");
+      return;
+    }
+    if (pending_break) Block();
+    QTextTableFormat tf;
+    tf.setHeaderRowCount(1);
+    tf.setCellPadding(3);
+    tf.setCellSpacing(0);
+    tf.setBorderCollapse(true);
+    tf.setWidth(QTextLength(QTextLength::PercentageLength, 100));
+    auto* table = cur.insertTable(rows, cols, tf);
+    int row = 0;
+    result.html += "<table>";
+    for (auto* r = cmark_node_first_child(node); r;
+         r = cmark_node_next(r), ++row) {
+      int col = 0;
+      result.html += "<tr>";
+      for (auto* cell = cmark_node_first_child(r); cell && col < cols;
+           cell = cmark_node_next(cell), ++col) {
+        cur = table->cellAt(row, col).firstCursorPosition();
+        auto bf = cur.blockFormat();
+        bf.setAlignment(align[col] == 'r'   ? Qt::AlignRight
+                        : align[col] == 'c' ? Qt::AlignHCenter
+                                            : Qt::AlignLeft);
+        cur.setBlockFormat(bf);
+        fmt.setFontWeight(row == 0 ? QFont::Bold : QFont::Normal);
+        result.html += row ? "<td>" : "<th>";
+        result.elements.append({Range(cell), {}, "table_cell"});
+        if (!cmark_node_first_child(cell)) {
+          auto r = Range(cell);
+          if (r.a > 0 && r.a <= s.size()) {
+            int pos = cur.position();
+            result.spans.append({{r.a, r.a}, {pos, pos}, "empty_cell", true});
+          }
+        }
+        Children(cell, fmt);
+        result.html += row ? "</td>" : "</th>";
+      }
+      result.html += "</tr>";
+    }
+    result.html += "</table>";
+    cur = table->lastCursorPosition();
+    cur.movePosition(QTextCursor::NextBlock);
+    first = false;
+  }
+  void Children(Node* node, QTextCharFormat fmt) {
+    int number = cmark_node_get_list_start(node);
+    for (auto* n = cmark_node_first_child(node); n; n = cmark_node_next(n)) {
+      auto kind = Kind(n);
+      auto r = Range(n);
+      if (kind == "item" || kind == "tasklist") {
+        prefix =
+            kind == "tasklist"
+                ? (cmark_gfm_extensions_get_tasklist_item_checked(n) ? "☑ "
+                                                                     : "☐ ")
+            : cmark_node_get_list_type(node) == CMARK_ORDERED_LIST
+                ? QString::number(number++) + ". "
+                : "• ";
+      }
+      Visit(n, kind, r, fmt);
+    }
+  }
+  void Visit(Node* n, QString kind, Selection r, QTextCharFormat fmt) {
+    QString tag;
+    if (kind == "text") {
+      Inline(n, fmt);
+      return;
+    }
+    if (kind == "softbreak" || kind == "linebreak") {
+      if (!result.spans.isEmpty()) {
+        int last = result.spans.last().source.b;
+        auto* next = cmark_node_next(n);
+        if (next && Range(next).a < last) return;
+      }
+      cur.insertText(kind == "softbreak" ? " " : QString(QChar::LineSeparator),
+                     fmt);
+      result.html += kind == "softbreak" ? "\n" : "<br>";
+      return;
+    }
+    result.elements.append({r, {}, kind});
+    if (kind == "html_block" && Literal(n).trimmed() == "<!-- pagebreak -->" &&
+        cmark_node_get_type(cmark_node_parent(n)) == CMARK_NODE_DOCUMENT) {
+      result.elements.last().kind = "break";
+      if (in.width || in.separators) {
+        Block();
+        auto html = result.html;
+        TextRun("────  " +
+                    QCoreApplication::translate("Markdown", "Page break") +
+                    "  ────",
+                r, fmt, "break");
+        result.html = html;
+      }
+      if (!pending_break && !first)
+        result.html += "<div style=\"break-before:page\"></div>";
+      pending_break = true;
+      return;
+    }
+    if (kind == "table") {
+      Table(n, fmt);
+      return;
+    }
+    if (kind == "paragraph" || kind == "heading") {
+      int level = kind == "heading" ? cmark_node_get_heading_level(n) : 0;
+      bool display = false;
+      for (auto& f : result.formulas)
+        if (f.display && f.source.a == r.a) {
+          display = true;
+          break;
+        }
+      Block(level, display);
+      if (level) {
+        heads.append(cur.block());
+        fmt.setFont(Pixels(in.style.fonts[level]));
+      }
+      tag = level ? "h" + QString::number(level) : "p";
+    } else if (kind == "html_block" || kind == "html_inline" ||
+               kind == "code_block" || kind == "code") {
+      if (kind.endsWith("_block")) Block();
+      auto raw = Literal(n);
+      if (raw.endsWith('\n')) raw.chop(1);
+      int length = 0, offset = 0;
+      char fence = 0;
+      const bool fenced = kind == "code_block" &&
+                          cmark_node_get_fenced(n, &length, &offset, &fence);
+      if (fenced) {
+        int newline = s.indexOf('\n', r.a);
+        if (newline >= r.a && newline < r.b) r.a = newline + 1;
+        // cmark removes list/quote prefixes from its literal. Count physical
+        // lines instead of guessing where the closing delimiter starts.
+        auto after_body = cmark_node_get_start_line(n) + raw.count('\n') + 1;
+        r.b = after_body < starts.size() ? offsets[starts[after_body]] - 1
+                                         : s.size();
+      } else {
+        int p = s.indexOf(raw, r.a);
+        if (p >= r.a && p + raw.size() <= r.b) r = {p, p + int(raw.size())};
+      }
+      fmt.setFont(Pixels(in.style.code));
+      result.html += kind.endsWith("_block") ? "<pre><code>" : "<code>";
+      TextRun(raw, r, fmt, kind);
+      if (fenced && !raw.isEmpty()) result.spans.last().fenced = true;
+      result.html += kind.endsWith("_block") ? "</code></pre>" : "</code>";
+      return;
+    } else if (kind == "thematic_break") {
+      Block();
+      auto h = result.html;
+      TextRun("────────────────────────", r, fmt, "rule");
+      result.html = h + "<hr>";
+      return;
+    } else if (kind == "image") {
+      auto path = QString::fromUtf8(cmark_node_get_url(n)), alt = Label(n);
+      auto image = Resource(in, path);
+      if (image.isNull()) {
+        result.warnings << QCoreApplication::translate(
+                               "Markdown", "Missing or blocked image: %1")
+                               .arg(path);
+        TextRun(alt.isEmpty()
+                    ? QCoreApplication::translate("Markdown", "[Image]")
+                    : alt,
+                r, fmt, "image");
+      } else
+        Picture(image, alt, r, .75 / image.devicePixelRatio());
+      return;
+    } else if (kind == "link") {
+      auto url = SafeUrl(QString::fromUtf8(cmark_node_get_url(n)));
+      if (!url.isEmpty()) {
+        result.html += "<a href=\"" + url + "\">";
+        fmt.setForeground(QColor("#16599e"));
+        fmt.setFontUnderline(true);
+      }
+      Children(n, fmt);
+      if (!url.isEmpty()) result.html += "</a>";
+      return;
+    } else if (kind == "strong") {
+      fmt.setFontWeight(QFont::Bold);
+      tag = "strong";
+    } else if (kind == "emph") {
+      fmt.setFontItalic(true);
+      tag = "em";
+    } else if (kind == "strikethrough") {
+      fmt.setFontStrikeOut(true);
+      tag = "del";
+    } else if (kind == "block_quote") {
+      ++quote;
+      fmt.setFontItalic(true);
+      tag = "blockquote";
+    } else if (kind == "list") {
+      ++depth;
+      tag = cmark_node_get_list_type(n) == CMARK_ORDERED_LIST ? "ol" : "ul";
+    } else if (kind == "item" || kind == "tasklist")
+      tag = "li";
+    if (!tag.isEmpty()) result.html += "<" + tag + ">";
+    if (kind == "tasklist") result.html += prefix;
+    Children(n, fmt);
+    if (!tag.isEmpty()) result.html += "</" + tag + ">";
+    if (kind == "list") --depth;
+    if (kind == "block_quote") --quote;
+  }
+};
+}  // namespace
+
+Style::Style() {
+  code = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+  code.setPointSize(11);
+  std::array<int, 7> sizes{11, 18, 16, 15, 14, 13, 12};
+  for (int i = 0; i < 7; ++i) {
+    fonts[i].setPointSize(sizes[i]);
+    fonts[i].setBold(i > 0);
+  }
+}
+QImage Math(const QString& body, QString& error, double& baseline) {
+  auto bytes = body.toUtf8();
+  auto res = texrender::Render(bytes.toStdString(), texrender::Format::kPng);
+  if (auto* img = std::get_if<texrender::Image>(&res)) {
+    baseline = img->baseline;
+    return QImage::fromData(img->bytes.data(), img->bytes.size(), "PNG");
+  }
+  auto& err = std::get<texrender::Error>(res);
+  error = QString::fromStdString(err.message);
+  if (err.position)
+    error += QCoreApplication::translate("Markdown", " at position %1")
+                 .arg(QString::fromUtf8(bytes.left(*err.position)).size() + 1);
+  return {};
+}
+Rendered Render(const Input& input) { return Builder(input).Run(); }
+QList<OutlineEntry> DocumentOutline(const QString& source) {
+  return ParsedSource(source).Outline();
+}
+int Rendered::ToView(int source) const {
+  int last = 0, end = 0;
+  for (auto& x : spans) {
+    if (source < x.source.a)
+      return x.source.a - source <= source - end ? x.visual.a : last;
+    if (source <= x.source.b)
+      return x.direct ? x.visual.a + source - x.source.a
+             : source - x.source.a < x.source.b - source ? x.visual.a
+                                                         : x.visual.b;
+    last = x.visual.b;
+    end = x.source.b;
+  }
+  return last;
+}
+int Rendered::ToSource(int view, bool left) const {
+  int last = 0;
+  for (auto& x : spans) {
+    if (view == x.visual.a && x.kind == "empty_cell") return x.source.a;
+    if (view < x.visual.a) return left ? last : x.source.a;
+    if (view < x.visual.b || (view == x.visual.b && left))
+      return x.direct ? x.source.a + view - x.visual.a
+                      : (view == x.visual.a ? x.source.a : x.source.b);
+    last = x.source.b;
+  }
+  return last;
+}
+Selection Rendered::Range(Selection view) const {
+  int a = ToSource(view.start()), b = ToSource(view.end(), true);
+  if (view.a == view.b) {
+    for (auto& x : spans)
+      if (x.visual.b == view.a && x.direct) {
+        a = x.source.b;
+        break;
+      }
+    b = a;
+  }
+  return view.a <= view.b ? Selection{a, b} : Selection{b, a};
+}
+bool Rendered::Editable(Selection v) const {
+  if (spans.isEmpty()) return doc->isEmpty();
+  if (v.start() < spans.first().visual.a) return false;
+  for (auto& x : spans) {
+    if (v.a == v.b && !x.direct && v.a > x.visual.a && v.a < x.visual.b)
+      return false;
+    if (x.direct || x.visual.b <= v.start() || x.visual.a >= v.end()) continue;
+    if (v.start() > x.visual.a || v.end() < x.visual.b) return false;
+  }
+  if (v.a != v.b) {
+    auto r = Range(v);
+    if (r.start() == r.end()) return false;
+    for (auto& x : elements) {
+      if (x.kind != "link" && x.kind != "emph" && x.kind != "strong" &&
+          x.kind != "strikethrough" && x.kind != "code" &&
+          x.kind != "table_cell" && x.kind != "code_block")
+        continue;
+      bool inside_start = r.start() > x.source.a && r.start() < x.source.b;
+      bool inside_end = r.end() > x.source.a && r.end() < x.source.b;
+      if (inside_start != inside_end &&
+          !(r.start() >= x.source.a && r.end() <= x.source.b))
+        return false;
+    }
+  }
+  return true;
+}
+bool Span::WouldCloseFence(const QString& source_text, Selection range,
+                           const QString& replacement) const {
+  if (!fenced || range.start() < source.a || range.end() > source.b)
+    return false;
+  // Include the complete prefix: indentation is relative to the enclosing
+  // lists and quotes. Stop before the original closing fence. Every body line
+  // must still be literal, even if the very last line looks like a fence.
+  const auto openingLine = QStringView(source_text).left(source.a).count('\n');
+  auto candidate = source_text.left(source.b);
+  candidate.replace(range.start(), range.end() - range.start(),
+                    Text::Parse(replacement).body);
+  candidate += '\n';
+  auto expected = QStringView(candidate).mid(source.a).count('\n');
+  std::lock_guard guard(parser_mutex);
+  QList<Formula> formulas;
+  auto tree = ParsedSource(candidate).Parse(formulas);
+  std::unique_ptr<cmark_iter, decltype(&cmark_iter_free)> it(
+      cmark_iter_new(tree.get()), cmark_iter_free);
+  while (cmark_iter_next(it.get()) != CMARK_EVENT_DONE) {
+    auto* node = cmark_iter_get_node(it.get());
+    if (cmark_node_get_type(node) == CMARK_NODE_CODE_BLOCK &&
+        cmark_node_get_start_line(node) == openingLine)
+      return Literal(node).count('\n') != expected;
+  }
+  return true;
+}
+
+QString Rendered::LiteralPaste(Selection source, const QString& text) const {
+  for (const auto& span : spans) {
+    if ((span.kind == "code" || span.kind == "code_block") &&
+        source.start() >= span.source.a && source.end() <= span.source.b)
+      return text;
+  }
+  return EscapeMarkdown(text);
+}
+QString EscapeMarkdown(QString text) {
+  static const QRegularExpression syntax(R"(([\\`*_\[\]{}()#+.!<>|~$&=-]))");
+  QString out;
+  int position = 0;
+  auto matches = syntax.globalMatch(text);
+  while (matches.hasNext()) {
+    auto m = matches.next();
+    out +=
+        text.mid(position, m.capturedStart() - position) + "\\" + m.captured();
+    position = m.capturedEnd();
+  }
+  return out + text.mid(position);
+}
+QString PageBreakEdit(const QString& source, Selection sel) {
+  QString before = source.left(sel.start()), after = source.mid(sel.end());
+  return (before.isEmpty() || before.endsWith("\n\n") ? QString()
+          : before.endsWith('\n')                     ? "\n"
+                                                      : "\n\n") +
+         "<!-- pagebreak -->" +
+         (after.isEmpty() || after.startsWith("\n\n") ? QString()
+          : after.startsWith('\n')                    ? "\n"
+                                                      : "\n\n");
+}
+
+namespace {
+constexpr int kMarginFlags =
+    Qt::AlignCenter | int(Qt::TextWordWrap) | int(Qt::TextWrapAnywhere);
+QFont MarginFont(const Style& style) {
+  auto font = style.fonts[0];
+  font.setPixelSize(10);  // Logical page units are typographic points.
+  return font;
+}
+// Coordinates relative to the top left of the document body.
+QRectF MarginBox(const Style& style, bool top) {
+  const auto body = style.page.paintRectPoints();
+  const auto sheet = style.page.fullRectPoints();
+  if (top)
+    return {0., -double(body.y()), double(body.width()), double(body.y())};
+  return {0., double(body.height()), double(body.width()),
+          double(sheet.bottom() - body.bottom())};
+}
+struct FooterLayout {
+  QRectF number, text;
+  QString label;
+  int numberFlags = Qt::AlignCenter;
+  int textFlags = kMarginFlags;
+};
+
+FooterLayout LayoutFooter(const Style& style, int page) {
+  const auto box = MarginBox(style, false);
+  FooterLayout row{box, box, {}};
+  if (!style.numbers) return row;
+  row.label = QString::number(page + 1);
+  if (!style.footer.enabled || style.footer.text.trimmed().isEmpty())
+    return row;
+
+  const QFontMetricsF metrics(MarginFont(style));
+  // Reserve a stable gutter so the footer does not rewrap at page 10 or 100.
+  const auto gutter = qMax(metrics.horizontalAdvance("8888"),
+                           metrics.horizontalAdvance(row.label)) +
+                      8;
+  const bool odd = (page % 2 == 0);  // Page indices start at zero.
+  if (odd)
+    row.text.adjust(0, 0, -gutter, 0);
+  else
+    row.text.adjust(gutter, 0, 0, 0);
+  row.textFlags = (kMarginFlags & ~int(Qt::AlignHCenter)) | Qt::AlignAbsolute |
+                  (odd ? Qt::AlignLeft : Qt::AlignRight);
+  // For a multi-line footer, align the number with its first line.
+  const auto lines =
+      metrics.boundingRect(row.text, row.textFlags, style.footer.text);
+  row.number.setTop(lines.top());
+  row.numberFlags =
+      Qt::AlignTop | Qt::AlignAbsolute | (odd ? Qt::AlignRight : Qt::AlignLeft);
+  return row;
+}
+}  // namespace
+
+bool Style::MarginFits(bool top) const {
+  const auto& block = top ? header : footer;
+  const QFontMetricsF metrics(MarginFont(*this));
+  if (!top && numbers && MarginBox(*this, false).height() < metrics.height())
+    return false;
+  if (!block.enabled || block.text.trimmed().isEmpty()) return true;
+  const auto box = top ? MarginBox(*this, true) : LayoutFooter(*this, 0).text;
+  if (box.isEmpty()) return false;
+  const auto bounds = metrics.boundingRect(box, kMarginFlags, block.text);
+  return bounds.width() <= box.width() && bounds.height() <= box.height();
+}
+
+void DrawPageFurniture(QPainter& p, const Style& style, const QRectF& content,
+                       int page) {
+  p.save();
+  p.translate(content.topLeft());
+  p.setPen(Qt::black);
+  p.setFont(MarginFont(style));
+  if (style.header.enabled)
+    p.drawText(MarginBox(style, true), kMarginFlags, style.header.text);
+  const auto row = LayoutFooter(style, page);
+  if (style.numbers) p.drawText(row.number, row.numberFlags, row.label);
+  if (style.footer.enabled)
+    p.drawText(row.text, row.textFlags, style.footer.text);
+  p.restore();
+}
+
+void DrawPage(QPainter& p, QTextDocument& doc, const Style& style, int page) {
+  p.save();
+  auto margins = style.page.paintRectPoints().topLeft();
+  double y = doc.pageSize().height() * page;
+  p.translate(margins.x(), margins.y() - y);
+  auto bounds = QRectF(QPointF(0, y), doc.pageSize());
+  DrawPageFurniture(p, style, bounds, page);
+  p.setClipRect(bounds);
+  doc.drawContents(&p, bounds);
+  p.restore();
+}

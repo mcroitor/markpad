@@ -1,0 +1,30 @@
+set(CPACK_PACKAGE_CONTACT "Markpad maintainers <mcroitor@users.noreply.github.com>")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Markpad Markdown editor")
+if(WIN32)
+  set(CPACK_GENERATOR ZIP)
+  set(CPACK_PACKAGE_FILE_NAME "markpad-${PROJECT_VERSION}-windows-x64")
+  set(license_dir licenses)
+  install(TARGETS markpad RUNTIME DESTINATION .)
+  install(CODE [[
+    execute_process(COMMAND windeployqt --release --no-translations
+                    "${CMAKE_INSTALL_PREFIX}/markpad.exe"
+                    COMMAND_ERROR_IS_FATAL ANY)
+  ]])
+  get_filename_component(tool_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+  install(FILES "${tool_bin}/libgcc_s_seh-1.dll" "${tool_bin}/libstdc++-6.dll"
+                "${tool_bin}/libwinpthread-1.dll" DESTINATION .)
+  install(DIRECTORY "${tool_bin}/../share/licenses/qt6-base"
+                    "${tool_bin}/../share/licenses/qt6-svg" DESTINATION licenses)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(CPACK_GENERATOR DEB)
+  set(CPACK_PACKAGE_FILE_NAME "markpad-${PROJECT_VERSION}-ubuntu-26.04-amd64")
+  set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+  set(CPACK_DEBIAN_PACKAGE_DEPENDS "qt6-qpa-plugins")
+  set(license_dir share/doc/markpad)
+  install(TARGETS markpad RUNTIME DESTINATION bin)
+else()
+  return()
+endif()
+install(FILES .work/cmark/COPYING DESTINATION "${license_dir}/cmark-gfm")
+install(DIRECTORY "${TeXRender_DIR}/../../../share/TeXRender" DESTINATION "${license_dir}")
+include(CPack)

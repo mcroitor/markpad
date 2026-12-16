@@ -1,0 +1,309 @@
+#include <QAbstractTextDocumentLayout>
+#include <QApplication>
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTextBlock>
+
+#include "markdown.h"
+
+namespace {
+QByteArray Read(QString file) {
+  QFile f(file);
+  if (!f.open(QIODevice::ReadOnly)) qFatal("cannot read %s", qPrintable(file));
+  return f.readAll();
+}
+void Check(bool ok, QString name) {
+  if (!ok) {
+    qCritical() << "FAIL" << name;
+    std::exit(1);
+  }
+  qInfo() << "PASS" << name;
+}
+}  // namespace
+int main(int argc, char** argv) {
+  QApplication app(argc, argv);
+  QTemporaryDir tmp;
+  Check(tmp.isValid(), "temporary profile");
+  QDir dir(argv[1]);
+  for (auto file : dir.entryList({"*.md", "*.svg"}, QDir::Files))
+    Check(QFile::copy(dir.filePath(file), tmp.filePath(file)), file);
+  QDir::setCurrent(tmp.path());
+  Session session;
+  Input in;
+  for (QString version : {"lf.md", "crlf-bom.md"}) {
+    QString name = "preserve-" + version;
+    Check(session.Load(name).isEmpty() &&
+              session.text.Encode(session.bom) == Read(name),
+          "V01 round trip");
+    in.source = session.text.body;
+    for (auto width : {0, 530}) {
+      in.width = width;
+      auto out = Render(in);
+      int start = out.doc->toPlainText().indexOf("MARKER");
+      auto sel = out.Range({start, start + 6});
+      session.Edit(sel, "REVISED", {});
+      Check(session.text.Encode(session.bom) == Read("expected-" + version),
+            "V01 visual range");
+      session.Undo();
+      Check(!session.Dirty() && session.text.Encode(session.bom) == Read(name),
+            "V03 undo");
+    }
+    Check(!session.Load("bad-utf8.md").isEmpty() &&
+              session.text.Encode(session.bom) == Read(name),
+          "V04 invalid UTF-8");
+  }
+  session = Session();
+  session.Edit({}, "A", {1, 1});
+  Check(session.Save("work.md", false).isEmpty(), "V04 save");
+  session.Edit({0, 1}, "B", {});
+  Check(session.Backup(tmp.path()).isEmpty() && session.Dirty(),
+        "V05 separate copy");
+  Session recovered;
+  Check(recovered.Restore(session.recovery).isEmpty() && recovered.Dirty() &&
+            recovered.text.body == "B" && Read("work.md") == "A",
+        "V05 restore");
+  recovered.Edit({0, 1}, "newer", {});
+  Check(recovered.Backup(tmp.path()).isEmpty(), "R-01 newer generation");
+  auto latest = Read(recovered.recovery);
+  session.Edit({0, 1}, "C", {});
+  Check(session.Save("work.md", false).isEmpty() && Read("work.md") == "C",
+        "V05 save C");
+  Check(Read(recovered.recovery) == latest,
+        "R-01 stale save retains newer copy");
+  Session competing;
+  Check(competing.Restore(recovered.recovery).isEmpty() &&
+            competing.text.body == "newer",
+        "R-01 newer backup restorable");
+  recovered.Edit({0, 5}, "changed", {});
+  Check(recovered.Backup(tmp.path()).isEmpty() &&
+            competing.Backup(tmp.path()).isEmpty() &&
+            recovered.recovery != competing.recovery,
+        "R-01 stale backup branches");
+  session.Undo();
+  session.Edit({0, 1}, "D", {});
+  Check(!session.CanRedo() && session.Dirty(), "V03 branch");
+  Check(
+      AtomicWrite("work.md", "external").isEmpty() && session.ExternalChange(),
+      "V04 external change");
+  Check(!session.Save(tmp.filePath("absent/failure.md"), false).isEmpty() &&
+            session.Dirty() && session.text.body == "D" &&
+            Read("work.md") == "external",
+        "V04 failed save");
+  Check(AtomicWrite("mixed.md", "a\r\nb\nc\rd").isEmpty() &&
+            session.Load("mixed.md").isEmpty(),
+        "V04 mixed endings");
+  session.Edit({1, 1}, "\nx", {3, 3});
+  Check(session.text.Encode(false) == "a\r\nx\r\nb\nc\rd",
+        "V04 local separator");
+  session.Undo();
+  Check(session.text.Encode(false) == "a\r\nb\nc\rd", "V04 exact mixed undo");
+  Session untitled;
+  untitled.Edit({}, "new text", {});
+  Check(untitled.Backup(tmp.path()).isEmpty() &&
+            recovered.Restore(untitled.recovery).isEmpty() &&
+            recovered.path.isEmpty() && recovered.Dirty(),
+        "V05 untitled recovery");
+  Check(AtomicWrite(untitled.recovery, "not recovery data").isEmpty() &&
+            !recovered.Restore(untitled.recovery).isEmpty() &&
+            recovered.text.body == "new text",
+        "V05 damaged copy");
+  in.width = 0;
+  in.export_html = true;
+  in.source = "```cpp\ncpp\n```";
+  auto code = Render(in);
+  auto body = code.Range({0, 3});
+  Check(body.start() == 7 && body.end() == 10, "R-02 code maps to body");
+  Check(code.LiteralPaste({8, 8}, "a*b &amp;") == "a*b &amp;",
+        "R-08 paste in code is literal");
+  for (QString fence : {"```", "~~~~"}) {
+    QString partial = fence.chopped(1);
+    in.source = fence + "text\n" + partial + "\nbody\n" + fence;
+    auto fenced = Render(in);
+    const auto& span = fenced.spans.first();
+    int pos = span.source.a + partial.size();
+    auto inserted = fenced.LiteralPaste({pos, pos}, fence.right(1));
+    Check(
+        span.WouldCloseFence(in.source, {pos, pos}, inserted) &&
+            span.WouldCloseFence(in.source, {pos - 1, pos - 1}, inserted) &&
+            span.WouldCloseFence(in.source, {pos, pos}, inserted + " \r\nrest"),
+        "R-08 fence formed across paste boundary");
+    Check(!span.WouldCloseFence(in.source, {pos, pos}, " suffix") &&
+              !span.WouldCloseFence(in.source, {pos, pos},
+                                    "\n" + partial + "\n") &&
+              !span.WouldCloseFence(
+                  in.source, {pos, pos},
+                  "\n" + (fence.startsWith('`') ? QString("~~~")
+                                                : QString("```"))),
+          "R-08 valid literal code remains editable");
+    for (const auto& indent :
+         QStringList{"", " ", "  ", "   ", "    ", "\t", " \t"}) {
+      auto insertion = "\n" + indent + fence + fence.front() + " \t";
+      bool closes = indent.size() <= 3 && !indent.contains('\t');
+      Check(span.WouldCloseFence(in.source, {pos, pos}, insertion) == closes,
+            "R-16 GFM leading indentation and trailing whitespace");
+      auto probe = in;
+      probe.source.insert(pos, insertion);
+      auto parsed = Render(probe);
+      Check(parsed.spans.first().kind == "code_block" &&
+                (parsed.spans.first().source.b <
+                 probe.source.indexOf("body")) == closes,
+            "R-16 guard agrees with cmark-gfm");
+    }
+    Check(!span.WouldCloseFence(in.source, {pos, pos},
+                                "\n" + fence + QChar(0xa0)),
+          "R-16 nonbreaking space is not fence padding");
+  }
+  for (const auto& container : QStringList{"- ", "12. ", "> ", "> - "}) {
+    const QString prefix =
+        container.startsWith('>')
+            ? QString("> ") + QString(container.size() - 2, ' ')
+            : QString(container.size(), ' ');
+    in.source = container + "~~~\n" + prefix + "abc\n" + prefix + "~~~\n";
+    auto nested = Render(in);
+    const auto& span = nested.spans.first();
+    int at = in.source.indexOf('\n') + 1;
+    Check(span.source.a == at && span.source.b == in.source.indexOf("abc") + 3,
+          "R-17 nested body range");
+    Check(span.WouldCloseFence(in.source, {at, at}, prefix + "  ~~~\r\n") &&
+              span.WouldCloseFence(in.source, {at, at}, prefix + "   ~~~~\n") &&
+              !span.WouldCloseFence(in.source, {at, at}, prefix + "    ~~~\n"),
+          "R-17 relative container indentation");
+    Check(span.WouldCloseFence(in.source, {span.source.b, span.source.b},
+                               "\n" + prefix + "~~~"),
+          "R-17 delimiter on last line");
+  }
+  in.source = "$$\n~~~\n$$\n\n~~~\nabc\n~~~";
+  auto after_formula = Render(in);
+  int position = in.source.indexOf("abc") + 1;
+  const auto& actual_code = after_formula.spans.last();
+  Check(
+      actual_code.fenced && actual_code.direct &&
+          !actual_code.WouldCloseFence(in.source, {position, position}, "z") &&
+          actual_code.WouldCloseFence(in.source, {position, position},
+                                      "\n~~~\n"),
+      "R-18 formula masking is consistent for safe edits and closing fences");
+  in.source = "A &amp; $x$ \\* &lt; $x_1^2$";
+  auto entities = Render(in);
+  Check(entities.doc->toPlainText().startsWith("A & ") &&
+            entities.html.contains("A &amp; <img") &&
+            entities.html.contains(" * &lt; <img") &&
+            !entities.html.contains("&amp;amp;"),
+        "R-05 entity next to formula");
+  in.source = EscapeMarkdown("&amp;");
+  Check(Render(in).doc->toPlainText() == "&amp;", "R-08 literal entity");
+  in.source = Rendered().LiteralPaste({}, "Title\n===");
+  auto pasted = Render(in);
+  Check(!pasted.html.contains("<h1>") &&
+            pasted.doc->toPlainText().contains("==="),
+        "R-08 literal Setext underline");
+  in.source = QString::fromUtf8(Read("math.md"));
+  auto math = Render(in);
+  qInfo() << math.formulas.size() << math.fallback;
+  Check(math.formulas.size() == 9 && math.fallback == 3 &&
+            math.html.count("<img") == 6,
+        "V06 math");
+  in.source = QString::fromUtf8(Read("math-limit.md"));
+  auto limit = Render(in);
+  Check(limit.formulas.size() == 2 && limit.fallback == 1 &&
+            limit.html.count("<img") == 1,
+        "V06 limit");
+  session.Load("insert-break.md");
+  session.Edit({6, 6}, PageBreakEdit(session.text.body, {6, 6}), {});
+  Check(session.text.Encode(false) == Read("expected-break.md"), "V07 insert");
+  in.source = QString::fromUtf8(Read("breaks.md"));
+  auto breaks = Render(in);
+  Check(breaks.doc->pageCount() == 2, "V07 edges");
+  in.source =
+      QString::fromUtf8(Read("content.md")).replace("Unsaved token", "CURRENT");
+  auto html = Render(in);
+  Check(html.html.contains("CURRENT") && !html.html.contains("custom:") &&
+            !html.html.contains("example.invalid") &&
+            html.html.contains("&lt;div") && html.warnings.size() == 2,
+        "V10 HTML");
+  QImage sample(24, 12, QImage::Format_RGB32);
+  sample.fill(Qt::blue);
+  Check(sample.save("sample.png") && sample.save("sample.jpg"),
+        "V10 real image files");
+  in.path = tmp.filePath("content.md");
+  in.source =
+      "![one](sample.png) ![two](sample.jpg) [bad](javascript:alert) "
+      "<script>x</script>";
+  auto raster = Render(in);
+  Check(raster.html.count("src=\"data:image/png;base64,") == 2 &&
+            !raster.html.contains("<script>") &&
+            !raster.html.contains("javascript:"),
+        "V10 embedded images and literal HTML");
+  in.path = tmp.filePath("casa.ru.md");
+  in.source = Text::Parse(QString::fromUtf8(Read(in.path))).body;
+  for (int width : {0, 540}) {
+    in.width = width;
+    auto casa = Render(in);
+    int figures = 0;
+    for (const auto& span : casa.spans) {
+      if (span.kind != "image") continue;
+      QTextCursor c(casa.doc.get());
+      c.setPosition(span.visual.b);
+      auto fmt = c.charFormat().toImageFormat();
+      auto pixels =
+          casa.doc->resource(QTextDocument::ImageResource, QUrl(fmt.name()))
+              .value<QImage>();
+      Check(
+          !pixels.isNull() && fmt.width() == fmt.height() && fmt.width() > 200,
+          "V10 casa illustration dimensions");
+      ++figures;
+    }
+    Check(figures == 3 && !casa.html.contains("<svg") && casa.error.isEmpty(),
+          "V10 all three SVG drawings rendered");
+  }
+  in.width = 0;
+  Check(
+      AtomicWrite(
+          "external.svg",
+          R"(<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><image href="https://example.invalid/a.png"/></svg>)")
+          .isEmpty(),
+      "V10 external SVG fixture");
+  in.source = "![unavailable](external.svg)";
+  auto blocked = Render(in);
+  Check(blocked.html.contains("unavailable") &&
+            !blocked.html.contains("<img") && !blocked.warnings.isEmpty(),
+        "V10 SVG external content fallback");
+  const QString links =
+      "Заголовок\n===\n\n📝 [один][ref] [два][ref] "
+      "<https://example.org>\n\n[ref]: page.md\n\n```\n# "
+      "ignored\n![skip](x.png)\n```";
+  auto nodes = DocumentOutline(links);
+  Check(nodes.size() == 4 && nodes[0].end == links.indexOf("\n\n") &&
+            nodes[1].end == links.indexOf(" [два]") &&
+            nodes[2].end == links.indexOf(" <https") &&
+            nodes[3].end == links.indexOf('>') + 1,
+        "V11 UTF-16 references use occurrence, not definition");
+  in.style.contents = true;
+  in.source = "# Energy $x$\n\nText";
+  auto contents = Render(in);
+  Check(contents.doc->firstBlock().text().contains("Energy $x$") &&
+            !contents.doc->toPlainText().contains(QChar(1)),
+        "R-12 formula in contents");
+  in.source = "$$\n# Fake\n$$\n\n# Real\n\n## **Next** $x$ and $y$";
+  auto index = Render(in);
+  Check(index.error.isEmpty() && index.doc->firstBlock().text() == "Real   2" &&
+            index.doc->firstBlock().next().text() == "Next $x$ and $y$   2" &&
+            !index.doc->toPlainText().contains(QChar(1)),
+        "R-12 ignore headings in display math");
+  in.source = QString::fromUtf8(Read("pages.md"));
+  auto pages = Render(in);
+  Check(pages.error.isEmpty() && pages.doc->pageCount() > 2 &&
+            pages.doc->toPlainText().contains("L100"),
+        "V09 pages");
+  for (auto b = pages.doc->begin(); b.isValid(); b = b.next()) {
+    if (!b.text().isEmpty() && b.layout()->lineCount() == 0) {
+      qCritical() << b.text().left(30)
+                  << pages.doc->documentLayout()->blockBoundingRect(b);
+      Check(false, "V09 missing block layout");
+    }
+  }
+  Check(EscapeMarkdown("**literal**") == "\\*\\*literal\\*\\*",
+        "V03 literal paste");
+  QDir::setCurrent(dir.absolutePath());
+}

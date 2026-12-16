@@ -1,0 +1,722 @@
+#include <QAbstractTextDocumentLayout>
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QHelpEvent>
+#include <QInputDialog>
+#include <QInputMethodEvent>
+#include <QKeySequenceEdit>
+#include <QMessageBox>
+#include <QPainter>
+#include <QPushButton>
+#include <QScrollBar>
+#include <QStatusBar>
+#include <QTabWidget>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTextBlock>
+#include <QToolBar>
+#include <QToolButton>
+#include <QToolTip>
+#include <QTreeWidget>
+
+#include "editor.h"
+
+namespace {
+void Check(bool condition, const char* name) {
+  if (!condition) qFatal("FAIL: %s", name);
+  qInfo("PASS: %s", name);
+}
+QByteArray Read(QString path) {
+  QFile f(path);
+  Check(f.open(QFile::ReadOnly), "open reference");
+  return f.readAll();
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  QApplication app(argc, argv);
+  QTemporaryDir dir;
+  Check(dir.isValid(), "temporary directory");
+  qputenv("MARKPAD_PROFILE", dir.path().toUtf8());
+  QSettings::setDefaultFormat(QSettings::IniFormat);
+  QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
+  QDir fixtures(argv[1]);
+  qInfo() << qVersion() << app.platformName();
+  for (QString variant : {"lf.md", "crlf-bom.md"}) {
+    auto original = fixtures.filePath("preserve-" + variant);
+    auto path = dir.filePath(variant);
+    Check(QFile::copy(original, path), "disposable document");
+    Window window;
+    window.show();
+    window.Start(path);
+    Check(QTest::qWaitForWindowExposed(&window), "window exposed");
+    auto* source = window.findChild<QPlainTextEdit*>("source");
+    auto* surface = window.findChild<Surface*>();
+    Check(source && surface, "editor views");
+    auto run = [&](QString id) {
+      auto* action = window.findChild<QAction*>(id);
+      Check(action && action->isEnabled(), qPrintable(id));
+      action->trigger();
+      app.processEvents();
+    };
+    for (auto mode : {"mode1", "mode2"}) {
+      run(mode);
+      if (qEnvironmentVariableIsSet("MARKPAD_SHOTS"))
+        window.grab().save(qEnvironmentVariable("MARKPAD_SHOTS") + "/" + mode +
+                           ".png");
+      auto c = surface->model.doc->find("MARKER");
+      Check(!c.isNull(), "find formatted text");
+      surface->cursor = c;
+      surface->moved();
+      QTest::keyClicks(surface, "REVISED");
+      run("save");
+      Check(Read(path) == Read(fixtures.filePath("expected-" + variant)),
+            "V01 exact edit");
+      run("mode0");
+      for (int i = 0; i < 7; ++i) run("undo");
+      run("save");
+      Check(Read(path) == Read(original), "V03 exact undo");
+    }
+    auto c = source->document()->find("MARKER");
+    source->setTextCursor(c);
+    QTest::keyClicks(source, "CHANGE");
+    run("mode2");
+    Check(surface->model.doc->toPlainText().contains("CHANGE"),
+          "V02 source to pages");
+    run("mode0");
+    Check(source->toPlainText().contains("**CHANGE**"), "V01 switch");
+    QTest::keyClick(source, Qt::Key_Z, Qt::ControlModifier);
+    Check(source->toPlainText().contains("**CHANG**"), "V03 shortcut");
+    QTest::keySequence(source, window.findChild<QAction*>("redo")->shortcut());
+    Check(source->toPlainText().contains("**CHANGE**"), "V03 shortcut redo");
+    run("mode2");
+    QTest::keyClick(surface, Qt::Key_Z, Qt::ControlModifier);
+    Check(surface->model.doc->toPlainText().contains("CHANG") &&
+              !surface->model.doc->toPlainText().contains("CHANGE"),
+          "V03 visual shortcut");
+    run("mode0");
+    if (qEnvironmentVariableIsSet("MARKPAD_SHOTS"))
+      window.grab().save(qEnvironmentVariable("MARKPAD_SHOTS") + "/source.png");
+  }
+  {
+    QString path = dir.filePath("boundaries.md");
+    QString text =
+        "|a|b|\n|---|---|\n|c|d|\n\n**abcdef**\n\n<https://"
+        "example.org>\n\n> |a|b|\n> |---|---|\n> "
+        "|c|d|\n\n<https://[::1]/>\n\n```text\n- example\n```\n\n2147483647. "
+        "text";
+    Check(AtomicWrite(path, text.toUtf8()).isEmpty(), "boundary fixture");
+    Window w;
+    w.show();
+    w.Start(path);
+    auto* source = w.findChild<QPlainTextEdit*>("source");
+    auto* surface = w.findChild<Surface*>();
+    auto at = [&](int position) {
+      auto c = source->textCursor();
+      c.setPosition(position);
+      source->setTextCursor(c);
+    };
+    auto run = [&](QString id) { w.findChild<QAction*>(id)->trigger(); };
+    auto* bold = w.findChild<QAction*>("bold");
+    auto* toolbar = w.findChild<QToolBar*>();
+    auto* button = toolbar->widgetForAction(bold);
+    Check(button && button->accessibleName() == bold->text() &&
+              button->toolTip().contains(bold->text()) &&
+              !bold->icon().isNull(),
+          "V11 toolbar label and tooltip");
+    Check(QTest::qWaitForWindowExposed(&w), "V11 toolbar exposed");
+    auto center = button->rect().center();
+    QHelpEvent tip(QEvent::ToolTip, center, button->mapToGlobal(center));
+    QApplication::sendEvent(button, &tip);
+    Check(QToolTip::text().contains(bold->text()) &&
+              QToolTip::text().contains(
+                  bold->shortcut().toString(QKeySequence::NativeText)),
+          "V11 visible command tooltip");
+    QToolTip::hideText();
+    auto originalSize = w.size();
+    w.resize(520, 500);
+    app.processEvents();
+    auto* overflow = toolbar->findChild<QToolButton*>("qt_toolbar_ext_button");
+    Check(overflow && overflow->isVisible() &&
+              w.findChild<QAction*>("break")->isEnabled(),
+          "V11 narrow toolbar overflow");
+    if (qEnvironmentVariableIsSet("MARKPAD_SHOTS"))
+      w.grab().save(qEnvironmentVariable("MARKPAD_SHOTS") + "/narrow.png");
+    w.resize(originalSize);
+    app.processEvents();
+    bool conflict = false;
+    QTimer::singleShot(0, &w, [&] {
+      auto* dlg = qobject_cast<QDialog*>(app.activeModalWidget());
+      Check(dlg != nullptr, "V12 settings");
+      auto* field = dlg->findChild<QKeySequenceEdit*>("shortcut-bold");
+      Check(field != nullptr, "V12 shortcut field");
+      field->setKeySequence(QKeySequence::SelectAll);
+      QTimer::singleShot(0, dlg, [&] {
+        auto* message = qobject_cast<QMessageBox*>(app.activeModalWidget());
+        if (message) {
+          conflict = message->text().contains("reserved");
+          message->accept();
+        }
+      });
+      dlg->findChild<QDialogButtonBox*>()
+          ->button(QDialogButtonBox::Ok)
+          ->click();
+      dlg->reject();
+    });
+    run("settings");
+    Check(conflict && bold->shortcut() == QKeySequence("Ctrl+B"),
+          "R-13 reject Select All conflict");
+    QTest::keyClick(source, Qt::Key_A, Qt::ControlModifier);
+    Check(source->textCursor().selectionEnd() == text.size() &&
+              source->textCursor().selectionStart() == 0,
+          "R-13 Select All works");
+    int code_end = text.indexOf("- example") + 9;
+    for (auto mode : {"mode1", "mode2"}) {
+      at(code_end);
+      run(mode);
+      QTest::keyClick(surface, Qt::Key_Return);
+      run("mode0");
+      auto expected = text;
+      expected.insert(code_end, '\n');
+      Check(source->toPlainText() == expected, "R-14 newline inside code");
+      run("undo");
+    }
+    auto reject = [&](QString id) {
+      bool seen = false;
+      QTimer::singleShot(0, &w, [&] {
+        auto* dialog = qobject_cast<QMessageBox*>(app.activeModalWidget());
+        if (dialog) {
+          seen = true;
+          dialog->accept();
+        }
+      });
+      run(id);
+      Check(seen && source->toPlainText() == text, qPrintable(id));
+    };
+    at(text.indexOf("\n\n") + 1);
+    reject("row-");
+    at(text.indexOf("def"));
+    reject("break");
+    at(text.lastIndexOf("c|d"));
+    reject("col+");
+    QTimer answers;
+    int field = 0;
+    QObject::connect(&answers, &QTimer::timeout, &w, [&] {
+      if (auto* d = qobject_cast<QInputDialog*>(app.activeModalWidget())) {
+        d->setTextValue(field++ == 0 ? "Example" : "https://example.net");
+        d->accept();
+      }
+    });
+    for (auto needle : {"example", "::1"}) {
+      at(text.indexOf(needle));
+      run("mode1");
+      field = 0;
+      answers.start(10);
+      run("link");
+      answers.stop();
+      Check(field == 2 && surface->isVisible(), "R-07 visual autolink");
+      run("mode0");
+      Check(source->toPlainText().contains("[Example](https://example.net)"),
+            "R-07 link destination");
+      run("undo");
+      Check(source->toPlainText() == text, "R-07 undo");
+    }
+    at(text.size());
+    run("mode2");
+    QTest::keyClick(surface, Qt::Key_Return);
+    run("mode0");
+    Check(source->toPlainText() == text + "\n\n",
+          "R-04 long number is ordinary text");
+  }
+  {
+    QSettings profile;
+    profile.setValue("shortcuts/bold", "Ctrl+A");
+    profile.setValue("shortcuts/italic", "Ctrl+B");
+    profile.sync();
+    Window w;
+    w.show();
+    auto* bold = w.findChild<QAction*>("bold");
+    auto* italic = w.findChild<QAction*>("italic");
+    Check(bold->shortcut().isEmpty() &&
+              italic->shortcut() == QKeySequence("Ctrl+B") &&
+              w.statusBar()->currentMessage().contains(bold->text()),
+          "R-15 legacy profile recovery");
+    auto* source = w.findChild<QPlainTextEdit*>("source");
+    QTest::keyClicks(source, "Word");
+    QTest::keyClick(source, Qt::Key_A, Qt::ControlModifier);
+    QTest::keyClick(source, Qt::Key_B, Qt::ControlModifier);
+    Check(source->toPlainText() == "*Word*",
+          "R-15 explicit binding has one owner");
+    profile.remove("shortcuts");
+    profile.sync();
+  }
+  for (auto mode : {"mode1", "mode2"}) {
+    auto path = dir.filePath("fence.md");
+    const QString text = "```cpp\n``\nnext\n```\n";
+    Check(AtomicWrite(path, text.toUtf8()).isEmpty(), "R-08 fence fixture");
+    Window w;
+    w.show();
+    w.Start(path);
+    auto* source = w.findChild<QPlainTextEdit*>("source");
+    auto* surface = w.findChild<Surface*>();
+    auto cursor = source->textCursor();
+    cursor.setPosition(text.indexOf("\nnext"));
+    source->setTextCursor(cursor);
+    w.findChild<QAction*>(mode)->trigger();
+    bool warned = false;
+    QTimer::singleShot(0, &w, [&] {
+      if (auto* box = qobject_cast<QMessageBox*>(app.activeModalWidget())) {
+        warned = box->text().contains("delimiter");
+        box->done(QMessageBox::No);
+      }
+    });
+    QInputMethodEvent input;
+    input.setCommitString("`");
+    QApplication::sendEvent(surface, &input);
+    w.findChild<QAction*>("mode0")->trigger();
+    Check(warned && source->toPlainText() == text &&
+              !w.findChild<QAction*>("undo")->isEnabled(),
+          "R-08 blocked closing delimiter creates no edit");
+    w.findChild<QAction*>(mode)->trigger();
+    QInputMethodEvent allowed;
+    allowed.setCommitString("\n    ```");
+    QApplication::sendEvent(surface, &allowed);
+    w.findChild<QAction*>("mode0")->trigger();
+    QString expected = text;
+    expected.insert(text.indexOf("\nnext"), "\n    ```");
+    Check(source->toPlainText() == expected,
+          "R-16 indented delimiter stays literal");
+    w.findChild<QAction*>("undo")->trigger();
+    Check(source->toPlainText() == text, "R-16 undo indented literal");
+    const QString nested = "- ~~~\n  abc\n  ~~~";
+    Check(AtomicWrite(path, nested.toUtf8()).isEmpty(), "R-17 nested fixture");
+    w.Start(path);
+    cursor = source->textCursor();
+    cursor.setPosition(nested.indexOf('\n') + 1);
+    source->setTextCursor(cursor);
+    w.findChild<QAction*>(mode)->trigger();
+    warned = false;
+    QTimer::singleShot(0, &w, [&] {
+      if (auto* box = qobject_cast<QMessageBox*>(app.activeModalWidget())) {
+        warned = box->text().contains("delimiter");
+        box->done(QMessageBox::No);
+      }
+    });
+    QInputMethodEvent close;
+    close.setCommitString("    ~~~\n");
+    QApplication::sendEvent(surface, &close);
+    w.findChild<QAction*>("mode0")->trigger();
+    Check(warned && source->toPlainText() == nested &&
+              !w.findChild<QAction*>("undo")->isEnabled(),
+          "R-17 preserve list code on unsafe insertion");
+  }
+  {
+    const auto path = dir.filePath("layout.md");
+    const QString original = "Sample\n\n$$\n~~~\n$$\n\n~~~\nabc\n~~~";
+    Check(AtomicWrite(path, original.toUtf8()).isEmpty(), "R-18 fixture");
+    Window w;
+    w.show();
+    w.Start(path);
+    Check(QTest::qWaitForWindowExposed(&w), "V11 layout window");
+    auto* source = w.findChild<QPlainTextEdit*>("source");
+    auto* surface = w.findChild<Surface*>();
+    auto run = [&](QString id) {
+      w.findChild<QAction*>(id)->trigger();
+      app.processEvents();
+    };
+    for (auto mode : {"mode1", "mode2"}) {
+      source->moveCursor(QTextCursor::Start);
+      run(mode);
+      for (auto zoom : {"zoom75", "zoom100", "zoom150"}) {
+        run(zoom);
+        auto caret = surface->Caret();
+        auto point = caret.center();
+        Check(surface->Hit(point) == 0, "V11 hit first letter after padding");
+        auto image = surface->viewport()->grab().toImage();
+        double dpr = image.devicePixelRatio();
+        double left = caret.left();
+        if (surface->paged)
+          left -= surface->prefs.style.page.paintRectPoints().left() *
+                  surface->zoom;
+        int y = qRound(point.y() * dpr);
+        Check(image.pixelColor(qRound((left - 6) * dpr), y) ==
+                      QColor(Qt::white) &&
+                  image.pixelColor(qRound((left - 11) * dpr), y) !=
+                      QColor(Qt::white),
+              "V11 white inset stays 8 logical pixels");
+      }
+      auto c = surface->model.doc->find("abc");
+      Check(!c.isNull(), "R-18 visible code after formula");
+      c.setPosition(c.selectionStart() + 1);
+      surface->cursor = c;
+      surface->moved();
+      QTest::keyClick(surface, Qt::Key_Z);
+      run("mode0");
+      auto expected = original;
+      expected.replace("abc", "azbc");
+      Check(source->toPlainText() == expected,
+            "R-18 edit after malformed formula");
+      run("undo");
+      Check(source->toPlainText() == original, "R-18 exact undo");
+    }
+  }
+  {
+    Input in;
+    in.source = "First\n\n<!-- pagebreak -->\n\nSecond";
+    in.style.page = QPageLayout(QPageSize(QPageSize::A7), QPageLayout::Portrait,
+                                {}, QPageLayout::Point);
+    Surface view;
+    view.resize(620, 450);
+    view.paged = true;
+    view.prefs.style = in.style;
+    view.moved = [] {};
+    view.Set(Render(in), {});
+    view.show();
+    Check(
+        QTest::qWaitForWindowExposed(&view) && view.model.doc->pageCount() == 2,
+        "R-19 two sheets with zero margins");
+    for (double scale : {1., 4. / 3., 2.}) {
+      view.zoom = scale;
+      view.ResizeScroll();
+      view.verticalScrollBar()->setValue(0);
+      auto size = view.model.doc->pageSize() * scale;
+      auto first = view.model.doc->find("First");
+      auto second = view.model.doc->find("Second");
+      view.cursor.setPosition(first.selectionStart());
+      auto origin = view.Caret().topLeft();
+      auto image = view.viewport()->grab().toImage();
+      auto white = [&](QPointF p) {
+        return image.pixelColor((p * image.devicePixelRatio()).toPoint()) ==
+               Qt::white;
+      };
+      for (auto delta : {6., 11.}) {
+        bool inside = delta < 8;
+        Check(white(origin + QPointF(-delta, 12)) == inside &&
+                  white(origin + QPointF(size.width() + delta, 12)) == inside &&
+                  white(origin + QPointF(12, -delta)) == inside,
+              "V11 top and side padding");
+      }
+      view.verticalScrollBar()->setValue(view.verticalScrollBar()->maximum() /
+                                         2);
+      app.processEvents();
+      origin = view.Caret().topLeft();
+      QPointF bottom = origin + QPointF(5, size.height());
+      image = view.viewport()->grab().toImage();
+      Check(white(bottom + QPointF(0, 6)) && !white(bottom + QPointF(0, 11)),
+            "V11 bottom padding");
+      QTest::mouseClick(view.viewport(), Qt::LeftButton, Qt::NoModifier,
+                        (bottom + QPointF(0, 4)).toPoint());
+      Check(view.cursor.block() == first.block(),
+            "R-19 lower padding stays on first page");
+      view.verticalScrollBar()->setValue(view.verticalScrollBar()->maximum() /
+                                         2);
+      view.cursor.setPosition(second.selectionStart());
+      auto upper = view.Caret().topLeft() + QPointF(4, -4);
+      view.cursor.setPosition(first.selectionStart());
+      QTest::mouseClick(view.viewport(), Qt::LeftButton, Qt::NoModifier,
+                        upper.toPoint());
+      Check(view.cursor.block() == second.block(),
+            "R-19 upper padding stays on second page");
+    }
+  }
+  for (auto mode : {"mode1", "mode2"}) {
+    const QString text =
+        "Start $x_1^2$ then $x_1^2$.\n\n$$\n\\frac{1}{2}\n$$\n\nInvalid $a/b$.";
+    const auto path = dir.filePath("equations.md");
+    Check(AtomicWrite(path, text.toUtf8()).isEmpty(), "V06 equation fixture");
+    Window w;
+    w.show();
+    w.Start(path);
+    Check(QTest::qWaitForWindowExposed(&w), "V06 window exposed");
+    auto* source = w.findChild<QPlainTextEdit*>("source");
+    auto* surface = w.findChild<Surface*>();
+    auto run = [&](QString id) {
+      w.findChild<QAction*>(id)->trigger();
+      app.processEvents();
+    };
+    run(mode);
+    auto click = [&](int index, double fraction, bool cancel) {
+      const auto formula = surface->model.formulas.at(index);
+      auto left = surface->model.ToView(formula.source.a);
+      auto right = surface->model.ToView(formula.source.b);
+      surface->cursor.setPosition(left);
+      surface->Reveal();
+      auto point = surface->Caret().center();
+      surface->cursor.setPosition(right);
+      point.rx() += (surface->Caret().center().x() - point.x()) * fraction;
+      bool opened = false;
+      QTimer::singleShot(0, &w, [&] {
+        auto* dialog = qobject_cast<QDialog*>(app.activeModalWidget());
+        Check(dialog && dialog->windowTitle().contains("LaTeX"),
+              "V06 LaTeX dialog");
+        auto* edit = dialog->findChild<QPlainTextEdit*>();
+        Check(edit &&
+                  edit->toPlainText() ==
+                      text.mid(formula.body.a, formula.body.b - formula.body.a),
+              "V06 exact formula source");
+        opened = true;
+        edit->selectAll();
+        edit->insertPlainText("\\sqrt{x+1}");
+        if (qEnvironmentVariableIsSet("MARKPAD_SHOTS") && index == 2)
+          dialog->grab().save(qEnvironmentVariable("MARKPAD_SHOTS") +
+                              "/formula.png");
+        if (cancel)
+          QTest::keyClick(edit, Qt::Key_Escape);
+        else
+          dialog->close();
+      });
+      QTest::mouseDClick(surface->viewport(), Qt::LeftButton, Qt::NoModifier,
+                         point.toPoint());
+      Check(opened, "V06 double-click formula");
+      QString expected = text;
+      if (!cancel) {
+        expected.replace(formula.body.a, formula.body.b - formula.body.a,
+                         "\\sqrt{x+1}");
+        Check(surface->model.formulas.at(index).error.isEmpty(),
+              "V06 refreshed formula");
+      }
+      run("mode0");
+      Check(source->toPlainText() == expected,
+            "V06 update only selected expression");
+      if (!cancel) run("undo");
+      Check(source->toPlainText() == text &&
+                !w.findChild<QAction*>("undo")->isEnabled(),
+            "V06 single undo or cancel");
+      run(mode);
+    };
+    click(1, .8, false);
+    click(0, .2, true);
+    click(2, .75, false);
+    click(3, .5, false);
+  }
+  {
+    for (const auto& file :
+         fixtures.entryList({"casa.ru.md", "sample*.svg"}, QDir::Files))
+      Check(QFile::copy(fixtures.filePath(file), dir.filePath(file)),
+            "V11 copy casa sample");
+    Window w;
+    w.show();
+    w.Start(dir.filePath("casa.ru.md"));
+    Check(QTest::qWaitForWindowExposed(&w), "V11 outline window");
+    auto* source = w.findChild<QPlainTextEdit*>("source");
+    auto* surface = w.findChild<Surface*>();
+    auto* tree = w.findChild<QTreeWidget*>("documentTree");
+    auto run = [&](QString id) {
+      w.findChild<QAction*>(id)->trigger();
+      app.processEvents();
+    };
+    Check(tree && !tree->isVisible(), "V11 optional document tree");
+    QTest::keyClick(source, Qt::Key_F9);
+    app.processEvents();
+    Check(tree->isVisible() && tree->topLevelItemCount() == 1 &&
+              tree->topLevelItem(0)->text(0) == "Дом" &&
+              tree->topLevelItem(0)->childCount() == 5,
+          "V11 casa heading hierarchy");
+    const auto text = source->toPlainText();
+    auto jump = [&](QString label, int expected) {
+      auto matches =
+          tree->findItems(label, Qt::MatchStartsWith | Qt::MatchRecursive);
+      Check(matches.size() == 1, "V11 unique outline target");
+      auto* item = matches.front();
+      tree->scrollToItem(item);
+      app.processEvents();
+      QTest::mouseClick(tree->viewport(), Qt::LeftButton, Qt::NoModifier,
+                        tree->visualItemRect(item).center());
+      Check(source->textCursor().position() == expected &&
+                !source->textCursor().hasSelection() &&
+                source->viewport()->rect().intersects(source->cursorRect()),
+            "V11 jump to end of usage");
+    };
+    jump("Ограничения", text.indexOf("\n", text.indexOf("## Ограничения")));
+    jump("Table 1", text.indexOf("\n\n## Пояснения"));
+    jump("Image 3", text.indexOf("(sample3.svg)") + 13);
+    Check(!w.findChild<QAction*>("undo")->isEnabled(),
+          "V11 navigation is not an edit");
+    auto shot = [&](QString name) {
+      if (qEnvironmentVariableIsSet("MARKPAD_SHOTS"))
+        w.grab().save(qEnvironmentVariable("MARKPAD_SHOTS") + "/" + name +
+                      ".png");
+    };
+    shot("tree");
+    for (auto mode : {"mode1", "mode2"}) {
+      run(mode);
+      Check(!tree->isVisible(), "V11 outline hidden in WYSIWYG");
+      auto image = surface->viewport()->grab().toImage();
+      int blue = 0;
+      for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+          if (image.pixelColor(x, y) == QColor("#cfe8ff")) ++blue;
+      Check(blue > 1000, "V10 visible SVG drawing in WYSIWYG");
+      shot(QString("casa-") + mode);
+    }
+    run("mode0");
+    Check(tree->isVisible() && source->toPlainText() == text,
+          "V11 restore tree and source");
+    source->moveCursor(QTextCursor::End);
+    source->insertPlainText("\n\n[Новая ссылка](page.md) хвост");
+    Check(QTest::qWaitFor([&] { return tree->isEnabled(); }, 2000),
+          "V11 live outline refresh");
+    jump("Новая ссылка", source->toPlainText().indexOf(" хвост"));
+    run("outline");
+    run("mode2");
+    const auto pages = surface->model.doc->pageCount();
+    auto changeMargins = [&](bool both) {
+      QTimer::singleShot(0, &w, [&] {
+        auto* dlg = qobject_cast<QDialog*>(app.activeModalWidget());
+        auto* tabs = dlg->findChild<QTabWidget*>();
+        tabs->setCurrentIndex(3);
+        auto* header = dlg->findChild<QPlainTextEdit*>("headerText");
+        auto* footer = dlg->findChild<QPlainTextEdit*>("footerText");
+        if (both) {
+          Check(!header->isEnabled() && !footer->isEnabled(),
+                "Margins off by default");
+          dlg->findChild<QCheckBox*>("footerEnabled")->click();
+          header->setPlainText("Дом\nЗадача");
+          footer->setPlainText("Материалы");
+        }
+        dlg->findChild<QCheckBox*>("headerEnabled")->click();
+        Check(header->isEnabled() == both && footer->isEnabled(),
+              "Independent margin controls");
+        if (both && qEnvironmentVariableIsSet("MARKPAD_SHOTS"))
+          dlg->grab().save(qEnvironmentVariable("MARKPAD_SHOTS") +
+                           "/page-settings.png");
+        dlg->findChild<QDialogButtonBox*>()
+            ->button(QDialogButtonBox::Ok)
+            ->click();
+      });
+      run("settings");
+    };
+    changeMargins(true);
+    Check(surface->model.doc->pageCount() == pages && pages > 1,
+          "Margins preserve pagination");
+    surface->verticalScrollBar()->setValue(0);
+    shot("page-header");
+    surface->verticalScrollBar()->setValue(
+        surface->verticalScrollBar()->maximum());
+    shot("page-footer");
+    auto pageImage = [&](const Style& style, int page = 1) {
+      QImage image(style.page.fullRectPoints().size(), QImage::Format_RGB32);
+      image.fill(Qt::white);
+      QPainter painter(&image);
+      DrawPage(painter, *surface->model.doc, style, page);
+      painter.end();
+      return image;
+    };
+    const auto withBoth = pageImage(surface->prefs.style);
+    changeMargins(false);
+    const auto withFooter = pageImage(surface->prefs.style);
+    Preferences saved;
+    saved.Load();
+    Check(!saved.style.header.enabled &&
+              saved.style.header.text == "Дом\nЗадача" &&
+              saved.style.footer.enabled &&
+              saved.style.footer.text == "Материалы",
+          "Disabled margin text survives reload");
+    const auto body = saved.style.page.paintRectPoints();
+    const auto top = QRect(0, 0, withBoth.width(), body.top());
+    const auto bottom = QRect(0, body.bottom() + 1, withBoth.width(),
+                              withBoth.height() - body.bottom() - 1);
+    QImage white = withBoth;
+    white.fill(Qt::white);
+    Check(withBoth.copy(top) != white.copy(top) &&
+              withFooter.copy(top) == white.copy(top) &&
+              withFooter.copy(bottom) != white.copy(bottom) &&
+              withBoth.copy(bottom) == withFooter.copy(bottom) &&
+              withBoth.copy(body) == withFooter.copy(body),
+          "Second page output confines text to margins");
+    auto ink = [](const QImage& image, QRect area) {
+      QRect bounds;
+      for (int y = area.top(); y <= area.bottom(); ++y)
+        for (int x = area.left(); x <= area.right(); ++x)
+          if (qGray(image.pixel(x, y)) < 200) bounds |= QRect(x, y, 1, 1);
+      return bounds;
+    };
+    auto centered = [&](const QImage& image) {
+      auto bounds = ink(image, bottom);
+      return !bounds.isEmpty() &&
+             qAbs(bounds.center().x() - body.center().x()) <= 2;
+    };
+    Check(centered(withFooter), "Footer alone centered");
+    saved.style.numbers = true;
+    auto left = bottom, right = bottom;
+    left.setRight(body.center().x());
+    right.setLeft(body.center().x() + 1);
+    for (int page : {0, 1}) {
+      auto image = pageImage(saved.style, page);
+      auto number = ink(image, page == 0 ? right : left);
+      auto footer = ink(image, page == 0 ? left : right);
+      Check(!number.isEmpty() && footer.width() > number.width() * 3 &&
+                qAbs(number.center().y() - footer.center().y()) <= 2,
+            "Number and footer share a line and mirror on even pages");
+      if (qEnvironmentVariableIsSet("MARKPAD_SHOTS"))
+        image.copy(bottom).save(qEnvironmentVariable("MARKPAD_SHOTS") +
+                                QString("/footer-%1.png").arg(page + 1));
+    }
+    saved.style.footer.enabled = false;
+    Check(centered(pageImage(saved.style)), "Number alone centered");
+    saved.style.footer.enabled = true;
+    saved.style.footer.text = QString("Too long\n").repeated(40);
+    Check(!saved.style.MarginFits(false), "Reject overflowing footer");
+  }
+  if (qEnvironmentVariableIsSet("MARKPAD_BENCH")) {
+    auto src = Read(fixtures.filePath("pages.md"));
+    QByteArray large;
+    for (int i = 0; i < 10; ++i) {
+      auto copy = src;
+      for (auto label : {"A0", "R0", "L0"})
+        copy.replace(label, QByteArray::number(i) + label);
+      large += copy + "\n\n";
+    }
+    QString path = dir.filePath("benchmark.md");
+    Check(AtomicWrite(path, large).isEmpty(), "D06 input");
+    Window w;
+    w.show();
+    w.Start(path);
+    Check(QTest::qWaitForWindowExposed(&w), "exposed");
+    w.findChild<QAction*>("mode2")->trigger();
+    auto* v = w.findChild<Surface*>();
+    app.processEvents();
+    bool passed = true;
+    for (int part : {0, 5, 9}) {
+      auto* doc = v->model.doc.get();
+      auto c = doc->find(QString::number(part) + (part == 9 ? "A080" : "A001"));
+      Check(!c.isNull(), "profile anchor");
+      c = doc->find("Replace", c);
+      Check(!c.isNull(), "profile word");
+      c.setPosition(c.selectionStart() + 2);
+      v->cursor = c;
+      v->moved();
+      v->Reveal();
+      auto* first_doc = doc;
+      QList<double> paint, layout;
+      for (int i = 0; i < 100; ++i) {
+        QElapsedTimer timer;
+        timer.start();
+        QTest::keyClick(v, Qt::Key_X);
+        auto typed = timer.nsecsElapsed();
+        v->viewport()->repaint();
+        paint.append(timer.nsecsElapsed() / 1e6);
+        v->model.doc->documentLayout()->documentSize();
+        app.processEvents();
+        layout.append(timer.nsecsElapsed() / 1e6);
+        if (qEnvironmentVariableIsSet("MARKPAD_TRACE") && i % 25 == 0)
+          qInfo() << "key/paint ms" << typed / 1e6
+                  << paint.last() - typed / 1e6;
+      }
+      Check(v->model.doc->toPlainText().contains("Re" + QString(100, 'x') +
+                                                 "place"),
+            "all keystrokes");
+      std::sort(paint.begin(), paint.end());
+      std::sort(layout.begin(), layout.end());
+      qInfo() << "D06 p95 ms" << part << paint[94] << layout[94] << "local"
+              << (first_doc == v->model.doc.get());
+      passed &= paint[94] <= 100 && layout[94] <= 2000;
+    }
+    Check(passed, "D06 limits");
+  }
+}

@@ -1,3 +1,7 @@
 *.sh text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+fixtures/** text eol=lf
+fixtures/*-crlf-bom.md text eol=crlf
+fixtures/casa.ru.md text eol=crlf
+fixtures/*.svg text eol=crlf
