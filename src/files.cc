@@ -1,0 +1,309 @@
+#include <QAbstractTextDocumentLayout>
+#include <QApplication>
+#include <QCloseEvent>
+#include <QFileDialog>
+#include <QFutureWatcher>
+#include <QInputDialog>
+#include <QMessageBox>
+#include <QPainter>
+#include <QPdfWriter>
+#include <QPrintDialog>
+#include <QPrinter>
+#include <QProgressDialog>
+#include <QPushButton>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QStatusBar>
+#include <QtConcurrentRun>
+
+#include "editor.h"
+
+void Window::Error(QString text) {
+  QMessageBox box(QMessageBox::Warning, tr("Markpad"), {}, QMessageBox::Ok,
+                  this);
+  box.setTextFormat(Qt::PlainText);
+  box.setText(text);
+  box.exec();
+}
+bool Window::Confirm(QString text) {
+  QMessageBox box(QMessageBox::Question, tr("Markpad"), {},
+                  QMessageBox::Yes | QMessageBox::No, this);
+  box.setDefaultButton(QMessageBox::No);
+  box.setTextFormat(Qt::PlainText);
+  box.setText(text);
+  return box.exec() == QMessageBox::Yes;
+}
+void Window::Remember() {
+  auto list = store.value("backups").toStringList();
+  list.removeIf([](auto& p) { return !QFileInfo::exists(p); });
+  if (!session.recovery.isEmpty() && !list.contains(session.recovery))
+    list.append(session.recovery);
+  store.setValue("backups", list);
+  store.sync();
+}
+void Window::Recovery() {
+  if (!prefs.recovery || !session.Dirty()) return;
+  auto root = qEnvironmentVariable(
+      "MARKPAD_PROFILE",
+      QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
+  auto folder = root + "/recovery";
+  auto err = session.Backup(folder);
+  if (!err.isEmpty() && !session.path.isEmpty()) {
+    auto next = session.Backup(folder, true);
+    if (next.isEmpty())
+      statusBar()->showMessage(
+          tr("Recovery moved to %1: %2").arg(session.recovery, err));
+    err = next;
+  }
+  if (!err.isEmpty())
+    statusBar()->showMessage(tr("Recovery failed: %1").arg(err));
+  Remember();
+}
+void Window::Recover() {
+  auto paths = store.value("backups").toStringList();
+  for (auto& path : paths) {
+    if (!QFileInfo::exists(path)) continue;
+    Session restored;
+    auto error = restored.Restore(path);
+    if (!error.isEmpty()) {
+      Error(path + "\n" + error);
+      continue;
+    }
+    QMessageBox prompt(this);
+    prompt.setTextFormat(Qt::PlainText);
+    prompt.setWindowTitle(tr("Document recovery"));
+    prompt.setText(
+        tr("Recover unsaved changes to %1?")
+            .arg(restored.path.isEmpty() ? tr("Untitled") : restored.path));
+    if (restored.ExternalChange())
+      prompt.setInformativeText(
+          tr("The original file changed since recovery was recorded."));
+    auto* restore = prompt.addButton(tr("Restore"), QMessageBox::AcceptRole);
+    auto* discard = prompt.addButton(QMessageBox::Discard);
+    prompt.addButton(tr("Later"), QMessageBox::RejectRole);
+    prompt.exec();
+    if (prompt.clickedButton() == restore) {
+      session = std::move(restored);
+      Show();
+      return;
+    }
+    if (prompt.clickedButton() == discard) restored.DiscardBackup();
+  }
+  Remember();
+}
+bool Window::Abandon() {
+  if (!session.Dirty()) return true;
+  auto response = QMessageBox::question(
+      this, tr("Unsaved changes"),
+      tr("Save changes before closing this document?"),
+      QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+      QMessageBox::Cancel);
+  if (response == QMessageBox::Save) return Save(false);
+  return response == QMessageBox::Discard;
+}
+void Window::closeEvent(QCloseEvent* e) {
+  if (!Abandon()) {
+    e->ignore();
+    return;
+  }
+  session.DiscardBackup();
+  Remember();
+  e->accept();
+}
+void Window::File(bool create, QString file) {
+  if (!create && file.isEmpty()) {
+    file = QFileDialog::getOpenFileName(
+        this, tr("Open"), store.value("folder").toString(),
+        tr("Markdown (*.md *.markdown);;All files (*)"));
+    if (file.isEmpty()) return;
+  }
+  Session fresh;
+  if (!create) {
+    auto err = fresh.Load(file);
+    if (!err.isEmpty()) {
+      Error(err);
+      return;
+    }
+  }
+  if (!Abandon()) return;
+  if (!create && fresh.ExternalChange()) {
+    auto err = fresh.Load(file);
+    if (!err.isEmpty()) {
+      Error(err);
+      return;
+    }
+  }
+  session.DiscardBackup();
+  Remember();
+  session = std::move(fresh);
+  allowed.clear();
+  counted = ~quint64(0);
+  if (!create) store.setValue("folder", QFileInfo(file).absolutePath());
+  Show();
+}
+bool Window::Save(bool as) {
+  QString path = session.path;
+  bool bom = session.bom;
+  if (path.isEmpty() || as) {
+    path = QFileDialog::getSaveFileName(
+        this, tr("Save As"),
+        path.isEmpty() ? store.value("folder").toString() : path,
+        tr("Markdown (*.md)"));
+    if (path.isEmpty()) return false;
+    bool ok = false;
+    auto with = tr("UTF-8 with BOM");
+    auto choice = QInputDialog::getItem(this, tr("Encoding"), tr("Save as"),
+                                        {tr("UTF-8 without BOM"), with},
+                                        bom ? 1 : 0, false, &ok);
+    if (!ok) return false;
+    bom = choice == with;
+    if (session.text.body.contains("![") &&
+        (session.path.isEmpty() ||
+         QFileInfo(path).dir() != QFileInfo(session.path).dir()) &&
+        !Confirm(tr("Relative image paths may resolve differently in this "
+                    "folder. Keep the original paths?")))
+      return false;
+  }
+  if (SameFile(path, session.path) && session.ExternalChange() &&
+      !Confirm(tr("The original file changed outside Markpad. Replace it?")))
+    return false;
+  if (SameFile(path, session.recovery)) {
+    Error(tr("Choose a location other than the recovery copy."));
+    return false;
+  }
+  auto err = session.Save(path, bom);
+  if (!err.isEmpty()) {
+    Error(err);
+    return false;
+  }
+  store.setValue("folder", QFileInfo(path).absolutePath());
+  Remember();
+  Show(false);
+  return true;
+}
+
+void Window::Output(QString type) {
+  const bool printing = type == "print", html = type == "html";
+  QString destination;
+  QPrinter printer(QPrinter::HighResolution);
+  double fit = 1;
+  if (printing) {
+    printer.setPageLayout(prefs.style.page);
+    QPrintDialog dialog(&printer, this);
+    dialog.setOption(QAbstractPrintDialog::PrintToFile, false);
+    dialog.setOption(QAbstractPrintDialog::PrintPageRange, false);
+    if (dialog.exec() != QDialog::Accepted) return;
+    if (!printer.outputFileName().isEmpty()) {
+      Error(tr("Use Export for file output."));
+      return;
+    }
+    auto size = prefs.style.page.fullRectPoints().size();
+    auto device = printer.pageLayout().fullRectPoints().size();
+    if (size != device || printer.pageLayout().paintRectPoints().intersected(
+                              prefs.style.page.paintRectPoints()) !=
+                              prefs.style.page.paintRectPoints()) {
+      if (!Confirm(tr("The printer cannot fit this layout. Scale the finished "
+                      "pages uniformly?")))
+        return;
+      auto box = printer.pageLayout().paintRectPoints();
+      fit = qMin(double(box.width()) / size.width(),
+                 double(box.height()) / size.height());
+    } else
+      printer.setFullPage(true);
+  } else {
+    destination = QFileDialog::getSaveFileName(
+        this, tr("Export"), store.value("folder").toString(),
+        html ? tr("HTML (*.html)") : tr("PDF (*.pdf)"));
+    if (destination.isEmpty()) return;
+    if (SameFile(session.path, destination) ||
+        SameFile(session.recovery, destination)) {
+      Error(tr(
+          "Choose a different file from the document and its recovery copy."));
+      return;
+    }
+  }
+  auto input = Snapshot();
+  input.export_html = html;
+  QProgressDialog progress(tr("Preparing output…"), tr("Cancel"), 0, 0, this);
+  progress.setWindowModality(Qt::WindowModal);
+  progress.setMinimumDuration(0);
+  progress.setAutoClose(false);
+  progress.setAutoReset(false);
+  QFutureWatcher<std::shared_ptr<Rendered>> watcher;
+  QEventLoop loop;
+  connect(&watcher, &QFutureWatcherBase::finished, &loop, &QEventLoop::quit);
+  watcher.setFuture(QtConcurrent::run([input] {
+    auto result = std::make_shared<Rendered>(Render(input));
+    result->doc->moveToThread(qApp->thread());
+    return result;
+  }));
+  progress.show();
+  loop.exec();
+  auto result = watcher.result();
+  if (progress.wasCanceled()) return;
+  if (!result->error.isEmpty()) {
+    progress.hide();
+    Error(result->error);
+    return;
+  }
+  QString err;
+  if (html)
+    err = AtomicWrite(destination, result->html.toUtf8());
+  else {
+    QSaveFile file(destination);
+    std::unique_ptr<QPdfWriter> pdf;
+    QPagedPaintDevice* device = &printer;
+    if (!printing) {
+      if (!file.open(QIODevice::WriteOnly)) {
+        progress.hide();
+        Error(file.errorString());
+        return;
+      }
+      pdf = std::make_unique<QPdfWriter>(&file);
+      auto layout = input.style.page;
+      layout.setMode(QPageLayout::FullPageMode);
+      pdf->setPageLayout(layout);
+      pdf->setResolution(720);
+      device = pdf.get();
+    }
+    QPainter p;
+    bool ok = p.begin(device);
+    auto& doc = *result->doc;
+    int count = doc.pageCount();
+    progress.setRange(0, count);
+    for (int i = 0; ok && i < count; ++i) {
+      progress.setValue(i);
+      QCoreApplication::processEvents();
+      if (progress.wasCanceled()) {
+        ok = false;
+        break;
+      }
+      if (i && !device->newPage()) {
+        ok = false;
+        break;
+      }
+      p.save();
+      p.scale(device->logicalDpiX() * fit / 72.,
+              device->logicalDpiY() * fit / 72.);
+      DrawPage(p, doc, input.style, i);
+      p.restore();
+    }
+    if (printing && !ok) printer.abort();
+    if (p.isActive()) ok = p.end() && ok;
+    pdf.reset();
+    if (progress.wasCanceled()) return;
+    if (!ok)
+      err = tr("Output failed.");
+    else if (!printing && !file.commit())
+      err = file.errorString();
+  }
+  progress.hide();
+  if (!err.isEmpty())
+    Error(err);
+  else
+    statusBar()->showMessage(
+        tr("Output complete. Formula fallbacks: %1. Warnings: %2")
+            .arg(result->fallback)
+            .arg(result->warnings.size()),
+        10000);
+}

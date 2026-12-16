@@ -1,0 +1,58 @@
+#pragma once
+
+#include <QByteArray>
+#include <QList>
+#include <QString>
+
+struct Selection {
+  int a = 0, b = 0;
+  int start() const { return qMin(a, b); }
+  int end() const { return qMax(a, b); }
+};
+
+// Normalized UTF-16 coordinates in the UI; keep each original separator for
+// I/O.
+struct Text {
+  QString body;
+  QList<QString> endings;
+  static Text Parse(QString raw);
+  QByteArray Encode(bool bom) const;
+};
+
+struct Change {
+  int at;
+  Text before, after;
+  Selection old_pos, new_pos;
+};
+
+QString AtomicWrite(const QString& path, const QByteArray& bytes);
+QByteArray Digest(const QByteArray& bytes);
+bool SameFile(const QString& a, const QString& b);
+
+class Session {
+ public:
+  Text text;
+  QString path, recovery;
+  QByteArray fingerprint;
+  bool bom = false;
+  Selection pos;
+  quint64 revision = 0;
+  bool Dirty() const { return step != saved; }
+  bool CanUndo() const { return step > 0; }
+  bool CanRedo() const { return step < history.size(); }
+  QString Load(const QString& file);
+  bool ExternalChange() const;
+  QString Save(const QString& file, bool with_bom);
+  void Edit(Selection range, QString replacement, Selection next);
+  void Undo(bool redo = false);
+  QString Backup(const QString& directory, bool fallback = false);
+  QString Restore(const QString& file);
+  void DiscardBackup();
+
+ private:
+  void Apply(int at, int length, const Text& replacement, Selection next);
+  QList<Change> history;
+  int step = 0, saved = 0;
+  QString id;
+  QByteArray recovery_digest;
+};

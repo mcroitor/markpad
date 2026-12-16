@@ -6,17 +6,13 @@ Markpad uses three editable modes for the same Markdown document:
 - **WYSIWYG (continuous layout)** — edit the formatted document without visible page boundaries.
 - **WYSIWYG (page layout)** — edit the formatted document with page boundaries and pagination.
 
-Both WYSIWYG modes are editable. Switching modes keeps the same document and unsaved changes. Formatting must be representable in the selected GFM dialect; the editor must not silently introduce formatting that cannot be saved to Markdown.
-
-The supported dialect is GitHub Flavored Markdown (GFM). GFM extensions such as tables and strikethrough are supported. Underline is not part of GFM and is intentionally omitted.
-
 ```text
 +---------------------------------------------------------------------------------------+
 | File | Edit | Format | View | Help                                                    |
 +---------------------------------------------------------------------------------------+
-| <Tool Bar>                                                                | <Mode Switch> |
+| <Tool Bar>                                                            | <Mode Switch> |
 +---------------------------------------------------------------------------------------+
-| <Editable Workspace: mode-dependent editor>                                          |
+| <Editable Workspace: mode-dependent editor>                                           |
 |                                                                                       |
 |                                                                                       |
 |                                                                                       |
@@ -115,7 +111,9 @@ The supported dialect is GitHub Flavored Markdown (GFM). GFM extensions such as 
   - Format.List.Ordered
   - Format.List.Unordered
   - <SEPARATOR>
-  - View.Switch Mode
+  - View.Switch Mode.Markdown
+  - View.Switch Mode.WYSIWYG (Continuous layout)
+  - View.Switch Mode.WYSIWYG (Page layout)
 - Editable Workspace
   - Markdown mode: Markdown source editor with syntax highlighting
   - WYSIWYG (Continuous layout): editable formatted document without page boundaries
@@ -124,6 +122,7 @@ The supported dialect is GitHub Flavored Markdown (GFM). GFM extensions such as 
 - Status Bar
   - Number of characters / Number of words / Number of lines
   - Number of pages (in paginated WYSIWYG mode)
+  - UTF-8 encoding and BOM state
 
 ## Settings
 
@@ -131,15 +130,49 @@ The supported dialect is GitHub Flavored Markdown (GFM). GFM extensions such as 
   - Language
   - Theme
   - Auto Save
+    - Enabled
+    - Interval: 60 seconds
+    - Recovery file location: next to the working document
+    - Recovery prompt after an abnormal shutdown
   - Default File Location
+    - Folder of the last opened or saved document
 - Editor
   - Font Size
   - Font Family
   - Line Numbers
   - Word Wrap
+- WYSIWYG
+  - Heading font and size
+    - H1
+    - H2
+    - H3
+    - H4
+    - H5
+    - H6
+  - Body font and size
+  - Paragraph alignment
+  - Line spacing
+  - Paragraph spacing
+  - Indentation
+  - Control symbols
+    - Spaces
+    - Tabs
+    - Line breaks
+    - Paragraph ends
 - Page
   - Page Size
   - Orientation
   - Margins
+  - Show Page Numbers
+  - Include Table of Contents
 - Shortcuts
   - Customize Shortcuts
+
+## Document lifecycle
+
+- Changing a document marks it as modified.
+- Auto Save writes a recovery copy next to the working document every 60 seconds.
+- An explicitly open or saved document is not replaced silently by Auto Save.
+- Closing or abandoning a document with unsaved changes offers Save, Discard, and Cancel.
+- Save writes the recovery state and the selected UTF-8/BOM state to the working file.
+- After an abnormal shutdown, the application detects the recovery copy and offers to restore it.
