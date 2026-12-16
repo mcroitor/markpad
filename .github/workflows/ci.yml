@@ -3,16 +3,12 @@ name: Build and test
 on:
   push:
   pull_request:
-  pull_request_target:
-    types: [closed]
-    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: github.event_name != 'pull_request_target' || github.event.pull_request.merged
     env:
       MARKPAD_PATCH: ${{ github.run_number }}
     name: ${{ matrix.os }} / ${{ matrix.config }}
@@ -29,7 +25,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.merge_commit_sha || github.sha }}
           persist-credentials: false
 
       - name: Install Ubuntu dependencies
@@ -96,7 +91,7 @@ jobs:
         run: cpack --config build/linux-Release/CPackConfig.cmake -B dist
 
       - uses: actions/upload-artifact@v4
-        if: matrix.config == 'Release' && github.event_name == 'pull_request_target'
+        if: matrix.config == 'Release' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted
         with:
           name: markpad-${{ matrix.os }}
           path: |
@@ -104,9 +99,30 @@ jobs:
             dist/*.deb
           if-no-files-found: error
 
+  merged_pr:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted
+    runs-on: ubuntu-26.04
+    permissions:
+      pull-requests: read
+    outputs:
+      merged: ${{ steps.check.outputs.merged }}
+    steps:
+      - name: Check whether this exact commit merged a PR into main
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" > prs.json
+          merged=$(jq -r --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            any(.[]; .merged_at != null and .base.ref == "main"
+              and .base.repo.full_name == $repo and .merge_commit_sha == $sha)
+          ' prs.json)
+          echo "merged=$merged" >> "$GITHUB_OUTPUT"
+
   release:
-    needs: build
-    if: github.event_name == 'pull_request_target' && github.event.pull_request.merged
+    needs: [build, merged_pr]
+    if: needs.merged_pr.outputs.merged == 'true'
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -120,7 +136,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          MERGE_SHA: ${{ github.sha }}
         run: |
           cd dist
           version=$(basename markpad-*-windows-x64.zip -windows-x64.zip)
