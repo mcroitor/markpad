@@ -7,6 +7,7 @@
 int main(int argc, char** argv) {
   QApplication app(argc, argv);
   app.setApplicationName("Markpad");
+  app.setApplicationVersion(MARKPAD_VERSION);
   app.setOrganizationName("Markpad");
   auto profile = qEnvironmentVariable("MARKPAD_PROFILE");
   if (!profile.isEmpty()) {

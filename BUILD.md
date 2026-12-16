@@ -57,4 +57,4 @@ ctest --test-dir build/linux-Release --no-tests=error --output-on-failure
 - cmark-gfm 0.29.0.gfm.13 `587a12bb54d95ac37241377e6ddc93ea0e45439b` — BSD и уведомления компонентов в `.work/cmark/COPYING`.
 - Python/PyMuPDF, NumPy и Pillow для измерений [прототипа](prototype/RESULTS.md) не связаны с приложением.
 
-Поставка — исходники, проверки и эти инструкции. Публикация бинарных сборок в план не входит.
+После слияния PR в `main` GitHub Actions проверяет коммит слияния и публикует GitHub Release `v0.1.N`, где `N` — номер запуска workflow. В релиз входят ZIP для Windows x64, DEB для Ubuntu 26.04 amd64 и `SHA256SUMS`. Распакуйте ZIP целиком или установите пакет командой `sudo apt install ./markpad-<версия>-ubuntu-26.04-amd64.deb`, подставив номер версии.

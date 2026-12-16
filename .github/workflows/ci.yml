@@ -3,135 +3,129 @@ name: Build and test
 on:
   push:
   pull_request:
+  pull_request_target:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
-  linux:
-    name: Ubuntu / GCC / ${{ matrix.build_type }}
-    runs-on: ubuntu-latest
+  build:
+    if: github.event_name != 'pull_request_target' || github.event.pull_request.merged
+    env:
+      MARKPAD_PATCH: ${{ github.run_number }}
+    name: ${{ matrix.os }} / ${{ matrix.config }}
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        build_type: [Debug, Release]
-    steps:
-      - uses: actions/checkout@v4
+        os: [ubuntu-26.04, windows-2025]
+        config: [Debug, Release]
+        include:
+          - os: ubuntu-26.04
+            config: ASan+UBSan
 
-      - name: Install build dependencies
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.merge_commit_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Install Ubuntu dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes cmake ninja-build g++ qt6-base-dev
+          sudo apt-get install -y cmake ninja-build g++ qt6-base-dev qt6-svg-dev qt6-qpa-plugins fonts-dejavu-core dpkg-dev
 
-      - name: Configure
-        run: >-
-          cmake -S . -B build -G Ninja
-          -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
-          -DMARKPAD_BUILD_MD4C_SPIKE=ON
-
-      - name: Build
-        run: cmake --build build --parallel
-
-      - name: Test
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: ctest --test-dir build --output-on-failure
-
-  linux-sanitize:
-    name: Ubuntu / ASan+UBSan
-    runs-on: ubuntu-latest
-    env:
-      ASAN_OPTIONS: detect_leaks=1
-      UBSAN_OPTIONS: halt_on_error=1
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes cmake ninja-build g++ qt6-base-dev
-
-      - name: Configure
-        run: >-
-          cmake -S . -B build -G Ninja
-          -DCMAKE_BUILD_TYPE=Debug
-          -DMARKPAD_BUILD_MD4C_SPIKE=ON
-          -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
-          -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
-          -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
-
-      - name: Build
-        run: cmake --build build --parallel
-
-      - name: Test
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: ctest --test-dir build --output-on-failure
-
-  windows-ucrt64:
-    name: Windows / MSYS2 UCRT64 / Debug
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: msys2 {0}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: msys2/setup-msys2@v2
+      - name: Install Windows dependencies
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
+          release: false
           update: true
           install: >-
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-qt6-svg
 
-      - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH="$MINGW_PREFIX" -DMARKPAD_BUILD_MD4C_SPIKE=ON
+      - name: Use UCRT64 tools in PowerShell
+        if: runner.os == 'Windows'
+        run: Add-Content $env:GITHUB_PATH 'C:\msys64\ucrt64\bin'
 
-      - name: Build
-        run: cmake --build build --parallel
+      - name: Check fixture bytes and fetch dependencies
+        shell: bash
+        run: |
+          (cd fixtures && sha256sum -c SHA256SUMS)
+          git -c core.autocrlf=false clone --branch 1.0.2 --depth 1 https://github.com/mcroitor/TeXRender.git .work/texrender
+          git -c core.autocrlf=false clone --branch 0.29.0.gfm.13 --depth 1 https://github.com/github/cmark-gfm.git .work/cmark
 
-      - name: Test
+      - name: Build and test on Windows
+        if: runner.os == 'Windows'
+        run: |
+          python tools/deps.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/build.py ${{ matrix.config }}
+
+      - name: Build pinned dependencies on Ubuntu
+        if: runner.os == 'Linux'
+        run: python3 tools/deps.py
+
+      - name: Build and test on Ubuntu
+        if: runner.os == 'Linux' && matrix.config != 'ASan+UBSan'
+        run: QT_QPA_PLATFORM=offscreen python3 tools/build.py ${{ matrix.config }}
+
+      - name: Build and test with sanitizers
+        if: matrix.config == 'ASan+UBSan'
         env:
           QT_QPA_PLATFORM: offscreen
-        run: ctest --test-dir build --output-on-failure
+          CXXFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: python3 tools/build.py Debug
 
-  windows-portable:
-    name: Windows / MSYS2 UCRT64 / Release portable
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: msys2 {0}
-    steps:
-      - uses: actions/checkout@v4
+      - name: Package Windows
+        if: matrix.config == 'Release' && runner.os == 'Windows'
+        run: cpack --config build/win-Release/CPackConfig.cmake -B dist
 
-      - uses: msys2/setup-msys2@v2
+      - name: Package Ubuntu
+        if: matrix.config == 'Release' && runner.os == 'Linux'
+        run: cpack --config build/linux-Release/CPackConfig.cmake -B dist
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.config == 'Release' && github.event_name == 'pull_request_target'
         with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-qt6-base
-
-      - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$MINGW_PREFIX" -DMARKPAD_BUILD_MD4C_SPIKE=ON
-
-      - name: Build
-        run: cmake --build build --parallel
-
-      - name: Test
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: ctest --test-dir build --output-on-failure
-
-      - name: Package portable Windows build
-        run: bash scripts/package_windows.sh build package-windows 0.1.0 "${GITHUB_SHA:-unknown}"
-
-      - name: Upload portable package
-        uses: actions/upload-artifact@v4
-        with:
-          name: markpad-0.1.0-windows-ucrt64
-          path: package-windows/
+          name: markpad-${{ matrix.os }}
+          path: |
+            dist/*.zip
+            dist/*.deb
           if-no-files-found: error
-          retention-days: 14
+
+  release:
+    needs: build
+    if: github.event_name == 'pull_request_target' && github.event.pull_request.merged
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: markpad-*
+          merge-multiple: true
+          path: dist
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          cd dist
+          version=$(basename markpad-*-windows-x64.zip -windows-x64.zip)
+          version=${version#markpad-}
+          files=("markpad-$version-windows-x64.zip" "markpad-$version-ubuntu-26.04-amd64.deb")
+          sha256sum "${files[@]}" > SHA256SUMS
+          gh release create "v$version" "${files[@]}" SHA256SUMS \
+            --target "$MERGE_SHA" --title "Markpad $version" --generate-notes
