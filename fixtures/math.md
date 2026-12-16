@@ -24,7 +24,7 @@ auto sample = "$x^2$";
 
 ## Unsupported or incomplete input
 
-Unknown command $\sin{x}$, unsupported slash $a/b$, incomplete fraction $\frac{1}{$.
+Unknown command $\unknown{x}$, missing exponent $a^$, incomplete fraction $\frac{1}{$.
 
 ## Recovery
 

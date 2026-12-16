@@ -60,7 +60,7 @@ jobs:
         shell: bash
         run: |
           (cd fixtures && sha256sum -c SHA256SUMS)
-          git -c core.autocrlf=false clone --branch 1.0.2 --depth 1 https://github.com/mcroitor/TeXRender.git .work/texrender
+          git -c core.autocrlf=false clone --branch 1.0.4 --depth 1 https://github.com/mcroitor/TeXRender.git .work/texrender
           git -c core.autocrlf=false clone --branch 0.29.0.gfm.13 --depth 1 https://github.com/github/cmark-gfm.git .work/cmark
 
       - name: Build and test on Windows

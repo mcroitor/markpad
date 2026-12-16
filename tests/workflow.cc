@@ -426,7 +426,7 @@ int main(int argc, char** argv) {
   }
   for (auto mode : {"mode1", "mode2"}) {
     const QString text =
-        "Start $x_1^2$ then $x_1^2$.\n\n$$\n\\frac{1}{2}\n$$\n\nInvalid $a/b$.";
+        "Start $x_1^2$ then $x_1^2$.\n\n$$\n\\frac{1}{2}\n$$\n\nInvalid $a^$.";
     const auto path = dir.filePath("equations.md");
     Check(AtomicWrite(path, text.toUtf8()).isEmpty(), "V06 equation fixture");
     Window w;

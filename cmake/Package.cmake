@@ -5,16 +5,21 @@ if(WIN32)
   set(CPACK_PACKAGE_FILE_NAME "markpad-${PROJECT_VERSION}-windows-x64")
   set(license_dir licenses)
   install(TARGETS markpad RUNTIME DESTINATION .)
-  install(CODE [[
-    execute_process(COMMAND windeployqt --release --no-translations
-                    "${CMAKE_INSTALL_PREFIX}/markpad.exe"
-                    COMMAND_ERROR_IS_FATAL ANY)
-  ]])
   get_filename_component(tool_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
-  install(FILES "${tool_bin}/libgcc_s_seh-1.dll" "${tool_bin}/libstdc++-6.dll"
-                "${tool_bin}/libwinpthread-1.dll" DESTINATION .)
-  install(DIRECTORY "${tool_bin}/../share/licenses/qt6-base"
-                    "${tool_bin}/../share/licenses/qt6-svg" DESTINATION licenses)
+  if(MARKPAD_STATIC)
+    string(APPEND CPACK_PACKAGE_FILE_NAME "-static")
+    install(DIRECTORY "${QT6_INSTALL_PREFIX}/share/licenses/qt6" DESTINATION licenses)
+  else()
+    install(CODE [[
+      execute_process(COMMAND windeployqt --release --no-translations
+                      "${CMAKE_INSTALL_PREFIX}/markpad.exe"
+                      COMMAND_ERROR_IS_FATAL ANY)
+    ]])
+    install(FILES "${tool_bin}/libgcc_s_seh-1.dll" "${tool_bin}/libstdc++-6.dll"
+                  "${tool_bin}/libwinpthread-1.dll" DESTINATION .)
+    install(DIRECTORY "${tool_bin}/../share/licenses/qt6-base"
+                      "${tool_bin}/../share/licenses/qt6-svg" DESTINATION licenses)
+  endif()
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set(CPACK_GENERATOR DEB)
   set(CPACK_PACKAGE_FILE_NAME "markpad-${PROJECT_VERSION}-ubuntu-26.04-amd64")
