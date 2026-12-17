@@ -1,47 +1,38 @@
 # Markpad
 
-Markpad — настольный редактор Markdown для Windows и Linux. В нём можно писать текст с формулами и таблицами, редактировать его прямо на странице и готовить PDF для печати. Документ остаётся обычным файлом `.md`.
+Markpad is a desktop Markdown editor for Windows and Linux. It is written to work with Markdown files as regular text files, allowing you to edit them directly and prepare PDFs for printing. The main and original feature of Markpad is its ability to work with Markdown files in paged mode, showing how the content will appear on printed pages.
 
-## Три режима редактирования
+## Three Editing Modes
 
-| Режим | Клавиши | Когда пригодится |
-| --- | --- | --- |
-| Markdown | `Alt+1` | Править исходную разметку. По `F9` открывается дерево заголовков, таблиц, изображений и ссылок. |
-| Непрерывный | `Alt+2` | Работать с оформленным текстом без границ страниц. |
-| Постраничный | `Alt+3` | Проверять, как текст и иллюстрации разместятся на бумаге, и расставлять разрывы страниц. |
+In all modes, you edit a single document. You can modify a table in the visual mode, switch to the source text, and undo the changes there.
 
-Во всех режимах вы редактируете один документ. Можно изменить таблицу в визуальном режиме, переключиться на исходный текст и отменить правку там.
+### Markdown
 
-## Установка
+![text view](images/textview.png)
 
-Выберите пакет на [странице релизов](https://github.com/mcroitor/markpad/releases).
+Hotkey `Alt+1`. Edit the source markup. Press `F9` to open the tree of headings, tables, images, and links.
 
-- **Windows x64:** распакуйте ZIP целиком и запустите `markpad.exe`.
-- **Ubuntu 26.04 amd64:** откройте терминал в папке с загруженным пакетом и выполните `sudo apt install ./markpad-*-ubuntu-26.04-amd64.deb`. Запустите редактор командой `markpad`.
+### Continuous
 
-## Попробуйте на примере
+![WYSIWYG view](images/wysiwygview.png)
 
-Вставьте в режиме Markdown:
+Hotkey `Alt+2`.Work with formatted text without page boundaries.
 
-```markdown
-# Прямоугольник
+### Paged
 
-Площадь прямоугольника со сторонами $a$ и $b$ равна $S = a \times b$.
+![paged view](images/pagedview.png)
 
-| Сторона | Длина |
-| --- | ---: |
-| a | 3 см |
-| b | 4 см |
-```
+Hotkey `Alt+3`.Check how text and illustrations will appear on paper and insert page breaks.
 
-1. Нажмите `Alt+2`. Дважды щёлкните по формуле, чтобы изменить её запись. Для новой формулы используйте `Ctrl+M`. Поддерживаемые команды перечислены в [справке TeXRender](https://github.com/mcroitor/TeXRender/blob/1.0.4/docs/formula.md).
-2. Перейдите в постраничный режим (`Alt+3`). В **Edit → Settings** настройте бумагу, поля и стили. Чтобы начать новую страницу перед таблицей, поставьте курсор перед ней и нажмите `Ctrl+Shift+Enter`.
-3. Сохраните исходник (`Ctrl+S`). В **File → Export** выберите PDF для печати или HTML для просмотра в браузере.
+## Installation
 
-Более длинный пример с формулами и иллюстрациями — [задача «Дом»](fixtures/casa.ru.md). Открывайте её из папки `fixtures`, чтобы редактор нашёл соседние SVG-файлы.
+Choose a package on the [releases page](https://github.com/mcroitor/markpad/releases).
 
-## Для разработчиков
+- **Windows x64:** extract the ZIP entirely and run `markpad.exe`.
+- **Ubuntu 26.04 amd64:** open a terminal in the folder with the downloaded package and run `sudo apt install ./markpad-*-ubuntu-26.04-amd64.deb`. Start the editor with the command `markpad`.
 
-Markpad написан на C++20 и Qt 6. Markdown разбирает [cmark-gfm](https://github.com/github/cmark-gfm), формулы отображает [TeXRender](https://github.com/mcroitor/TeXRender).
+## For Developers
 
-[Сборка и тесты](BUILD.md) · [Устройство редактора](DESIGN.md) · [Сценарии ручной проверки](technical.md)
+Markpad is written in C++20 and Qt 6. Markdown is parsed by [cmark-gfm](https://github.com/github/cmark-gfm), and formulas are rendered by [TeXRender](https://github.com/mcroitor/TeXRender).
+
+[Build and Tests](BUILD.md) · [Editor Design](DESIGN.md) · [Manual Test Scenarios](technical.md)
