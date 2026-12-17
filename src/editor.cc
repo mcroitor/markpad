@@ -299,15 +299,16 @@ void Window::Setup() {
   SetupOutline(view);
   Add(view, "full", tr("Full Screen"), QKeySequence("F11"),
       [this] { isFullScreen() ? showNormal() : showFullScreen(); });
-  Add(view, "in", tr("Zoom In"), QKeySequence::ZoomIn,
+  auto* zoomMenu = view->addMenu(tr("Zoom"));
+  Add(zoomMenu, "in", tr("Zoom In"), QKeySequence::ZoomIn,
       [this] { Zoom(zoom + 10); });
-  Add(view, "out", tr("Zoom Out"), QKeySequence::ZoomOut,
+  Add(zoomMenu, "out", tr("Zoom Out"), QKeySequence::ZoomOut,
       [this] { Zoom(zoom - 10); });
-  Add(view, "reset", tr("Reset Zoom"), QKeySequence("Ctrl+Shift+0"),
+  Add(zoomMenu, "reset", tr("Reset Zoom"), QKeySequence("Ctrl+Shift+0"),
       [this] { Zoom(100); });
-  for (int scale : {75, 100, 150})
-    Add(view, "zoom" + QString::number(scale), tr("Zoom to %1%").arg(scale), {},
-        [this, scale] { Zoom(scale); });
+  for (int scale : {75, 150})
+    Add(zoomMenu, "zoom" + QString::number(scale), tr("Zoom to %1%").arg(scale),
+        {}, [this, scale] { Zoom(scale); });
   auto* modes = view->addMenu(tr("Switch Mode"));
   auto* modeBar = addToolBar(tr("Mode"));
   modeBar->setMovable(false);

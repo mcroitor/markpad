@@ -332,7 +332,7 @@ int main(int argc, char** argv) {
     for (auto mode : {"mode1", "mode2"}) {
       source->moveCursor(QTextCursor::Start);
       run(mode);
-      for (auto zoom : {"zoom75", "zoom100", "zoom150"}) {
+      for (auto zoom : {"zoom75", "reset", "zoom150"}) {
         run(zoom);
         auto caret = surface->Caret();
         auto point = caret.center();

@@ -65,6 +65,9 @@ void Preferences::Load() {
     style.fonts[i] =
         s.value("font" + QString::number(i), style.fonts[i]).value<QFont>();
   style.code = s.value("code", style.code).value<QFont>();
+  style.codeBlock = s.value("codeBlock", style.code).value<QFont>();
+  style.formulaSize = qBound(
+      6, s.value("formulaSize", style.fonts[0].pointSize()).toInt(), 120);
   style.numbers = s.value("numbers", false).toBool();
   style.header = {s.value("headerEnabled", false).toBool(),
                   s.value("headerText").toString()};
@@ -126,6 +129,8 @@ void Preferences::Store() const {
   for (int i = 0; i < 7; ++i)
     s.setValue("font" + QString::number(i), style.fonts[i]);
   s.setValue("code", style.code);
+  s.setValue("codeBlock", style.codeBlock);
+  s.setValue("formulaSize", style.formulaSize);
   s.setValue("numbers", style.numbers);
   s.setValue("headerEnabled", style.header.enabled);
   s.setValue("headerText", style.header.text);
@@ -195,12 +200,17 @@ void Window::Settings() {
   auto* folder = new QLineEdit(store.value("folder").toString());
   folder->setReadOnly(true);
   general->addRow(tr("Last folder"), folder);
+  auto fontSize = [&](int points) {
+    auto* field = number(points, 6, 120);
+    field->setSuffix(tr(" pt"));
+    return field;
+  };
   auto font = [&](QFormLayout* layout, QString name, QFont& f) {
     auto* row = new QHBoxLayout;
     auto* family = new QFontComboBox;
     family->setCurrentFont(f);
-    auto* size = number(f.pointSize(), 6, 120);
-    row->addWidget(family);
+    auto* size = fontSize(f.pointSize());
+    row->addWidget(family, 1);
     row->addWidget(size);
     layout->addRow(name, row);
     connect(family, &QFontComboBox::currentFontChanged, &dlg,
@@ -211,8 +221,12 @@ void Window::Settings() {
   font(editor, tr("Source font"), next.style.code);
   toggle(editor, tr("Line numbers"), next.lines);
   toggle(editor, tr("Word wrap"), next.wrap);
-  for (int i = 0; i < 7; ++i)
-    font(formatted, i ? tr("H%1").arg(i) : tr("Body"), next.style.fonts[i]);
+  font(formatted, tr("Body"), next.style.fonts[0]);
+  font(formatted, tr("Code block"), next.style.codeBlock);
+  auto* formulaSize = fontSize(next.style.formulaSize);
+  formatted->addRow(tr("Formula size"), formulaSize);
+  for (int i = 1; i < 7; ++i)
+    font(formatted, tr("H%1").arg(i), next.style.fonts[i]);
   QList<Qt::Alignment> alignments{Qt::AlignLeft, Qt::AlignHCenter,
                                   Qt::AlignRight, Qt::AlignJustify};
   auto* align = choice(formatted, tr("Alignment"),
@@ -302,6 +316,7 @@ void Window::Settings() {
     next.theme = theme->currentIndex();
     next.interval = interval->value();
     auto& st = next.style;
+    st.formulaSize = formulaSize->value();
     st.leading = leading->value();
     st.spacing = spacing->value();
     st.indent = indent->value();

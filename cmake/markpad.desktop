@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Markpad
+Comment=Edit Markdown documents and prepare PDFs
+Exec=markpad %f
+Icon=markpad
+Terminal=false
+Categories=Office;TextEditor;
+MimeType=text/markdown;
