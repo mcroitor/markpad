@@ -75,7 +75,8 @@ int main(int argc, char** argv) {
   if (coords.status() != QTextStream::Ok) return 17;
   for (int z = 0; z < 3; ++z) {
     int scale = std::array{75, 100, 150}[z];
-    auto* action = window.findChild<QAction*>("zoom" + QString::number(scale));
+    auto* action = window.findChild<QAction*>(
+        scale == 100 ? "reset" : "zoom" + QString::number(scale));
     if (!action) return 10;
     action->trigger();
     app.processEvents();

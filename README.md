@@ -2,6 +2,8 @@
 
 Markpad is a desktop Markdown editor for Windows and Linux. It is written to work with Markdown files as regular text files, allowing you to edit them directly and prepare PDFs for printing. The main and original feature of Markpad is its ability to work with Markdown files in paged mode, showing how the content will appear on printed pages.
 
+[Quick start](docs/quick-start.md)
+
 ## Three Editing Modes
 
 In all modes, you edit a single document. You can modify a table in the visual mode, switch to the source text, and undo the changes there.

@@ -15,6 +15,8 @@ struct Style {
                    QMarginsF(20, 20, 20, 20), QPageLayout::Millimeter};
   std::array<QFont, 7> fonts;
   QFont code;
+  QFont codeBlock;
+  int formulaSize = 11;
   int spacing = 6, leading = 115, indent = 0;
   Qt::Alignment alignment = Qt::AlignLeft;
   bool numbers = false, contents = false;

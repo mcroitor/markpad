@@ -532,7 +532,7 @@ class Builder : private ParsedSource {
       result.warnings << f.error;
       TextRun(raw, f.source, fmt, "formula");
     } else
-      Picture(images[body], raw, f.source, in.style.fonts[0].pointSizeF() / 32.,
+      Picture(images[body], raw, f.source, in.style.formulaSize / 32.,
               baselines[body]);
   }
   void Inline(Node* n, QTextCharFormat fmt) {
@@ -712,7 +712,8 @@ class Builder : private ParsedSource {
         int p = s.indexOf(raw, r.a);
         if (p >= r.a && p + raw.size() <= r.b) r = {p, p + int(raw.size())};
       }
-      fmt.setFont(Pixels(in.style.code));
+      fmt.setFont(Pixels(kind == "code_block" ? in.style.codeBlock
+                                               : in.style.code));
       result.html += kind.endsWith("_block") ? "<pre><code>" : "<code>";
       TextRun(raw, r, fmt, kind);
       if (fenced && !raw.isEmpty()) result.spans.last().fenced = true;
@@ -779,6 +780,7 @@ class Builder : private ParsedSource {
 Style::Style() {
   code = QFontDatabase::systemFont(QFontDatabase::FixedFont);
   code.setPointSize(11);
+  codeBlock = code;
   std::array<int, 7> sizes{11, 18, 16, 15, 14, 13, 12};
   for (int i = 0; i < 7; ++i) {
     fonts[i].setPointSize(sizes[i]);
