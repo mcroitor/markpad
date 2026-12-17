@@ -16,6 +16,33 @@ font is under **Editor → Source font**.
 Use **View → Zoom** to change magnification without changing the printed size.
 **Reset Zoom** returns to 100%.
 
+## Formulas
+
+Use **Format → Formula → Inline** (Ctrl+M) or **Display**. Single dollars
+keep a formula inline, even on a line by itself. Both display forms below
+center the same sum. `Before $$x$$ after` stays literal.
+
+```markdown
+The sum is $\sum_{i=1}^{n}a_i$.
+$$ \sum_{i=1}^{n}a_i $$
+
+$$
+\sum_{i=1}^{n}a_i
+$$
+```
+
+Double-click a formula to edit it. Apply or close to update an existing
+formula; Cancel or Esc discards the edit. For a new formula, use Apply.
+Adding a line to a compact block expands its delimiters in one undo step.
+Use `\tag{A.2}` at either end for a manual caption. Invalid expressions
+remain readable and editable.
+
+**Edit → Settings → WYSIWYG → Formula font style** sets Normal, Bold, Italic
+or Bold Italic for all formulas. Normal already italicizes Latin variables.
+The style and size (6–120 pt) belong to your profile, not the Markdown file.
+
+![The same sum in line and block layouts, in all four styles](formula-styles.png)
+
 ## Save and export
 
 Press **Ctrl+S** to save the Markdown source. To create a PDF, check the paper

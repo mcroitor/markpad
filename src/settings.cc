@@ -20,6 +20,7 @@
 #include "editor.h"
 
 namespace {
+const QStringList formulaFonts{"normal", "bold", "italic", "bold-italic"};
 // These commands are handled directly by the editors rather than QActions.
 bool EditorShortcut(const QKeySequence& key) {
   if (key.isEmpty()) return false;
@@ -68,6 +69,8 @@ void Preferences::Load() {
   style.codeBlock = s.value("codeBlock", style.code).value<QFont>();
   style.formulaSize = qBound(
       6, s.value("formulaSize", style.fonts[0].pointSize()).toInt(), 120);
+  style.formulaFont = FormulaFont(qMax(
+      0, int(formulaFonts.indexOf(s.value("formulaFontStyle").toString()))));
   style.numbers = s.value("numbers", false).toBool();
   style.header = {s.value("headerEnabled", false).toBool(),
                   s.value("headerText").toString()};
@@ -131,6 +134,7 @@ void Preferences::Store() const {
   s.setValue("code", style.code);
   s.setValue("codeBlock", style.codeBlock);
   s.setValue("formulaSize", style.formulaSize);
+  s.setValue("formulaFontStyle", formulaFonts.at(int(style.formulaFont)));
   s.setValue("numbers", style.numbers);
   s.setValue("headerEnabled", style.header.enabled);
   s.setValue("headerText", style.header.text);
@@ -225,6 +229,12 @@ void Window::Settings() {
   font(formatted, tr("Code block"), next.style.codeBlock);
   auto* formulaSize = fontSize(next.style.formulaSize);
   formatted->addRow(tr("Formula size"), formulaSize);
+  auto* formulaFont = new QComboBox;
+  formulaFont->setObjectName("formulaFontStyle");
+  formulaFont->addItems(
+      {tr("Normal"), tr("Bold"), tr("Italic"), tr("Bold Italic")});
+  formulaFont->setCurrentIndex(int(next.style.formulaFont));
+  formatted->addRow(tr("Formula font style"), formulaFont);
   for (int i = 1; i < 7; ++i)
     font(formatted, tr("H%1").arg(i), next.style.fonts[i]);
   QList<Qt::Alignment> alignments{Qt::AlignLeft, Qt::AlignHCenter,
@@ -317,6 +327,7 @@ void Window::Settings() {
     next.interval = interval->value();
     auto& st = next.style;
     st.formulaSize = formulaSize->value();
+    st.formulaFont = FormulaFont(formulaFont->currentIndex());
     st.leading = leading->value();
     st.spacing = spacing->value();
     st.indent = indent->value();

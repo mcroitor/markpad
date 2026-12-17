@@ -1,7 +1,10 @@
+#include <texrender/render.h>
+
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QPainter>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
@@ -21,9 +24,155 @@ void Check(bool ok, QString name) {
   }
   qInfo() << "PASS" << name;
 }
+void FormulaChecks() {
+  Input in;
+  in.export_html = true;
+  in.style.indent = 17;
+  in.source =
+      "До\n   $$  x_1  $$ \t\n$$\nx_1\n$$\nПосле\n\nДо $$x$$ после "
+      "$$$$ $$  $$ $$unclosed $y$";
+  auto out = Render(in);
+  Check(out.formulas.size() == 3 && out.formulas[0].compact &&
+            out.formulas[0].body.a == in.source.indexOf("x_1") &&
+            out.formulas[1].display && !out.formulas[1].compact &&
+            !out.formulas[2].display && out.fallback == 0 &&
+            out.html.count("<div style=\"text-align:center\">") == 2 &&
+            !out.html.contains("<p><div") &&
+            out.html.contains("До $$x$$ после") &&
+            out.html.contains("vertical-align:-") &&
+            out.html.contains("alt=\"   $$  x_1  $$"),
+        "V105-02/07 independent blocks, literal pairs and HTML metrics");
+  for (const auto& f : out.formulas) {
+    int pos = out.ToView(f.source.a);
+    auto range = out.Range({pos, pos + 1});
+    Check(range.a == f.source.a && range.b == f.source.b &&
+              (!f.display ||
+               out.doc->findBlock(pos).blockFormat().textIndent() == 0),
+          "V105-02 exact selection");
+  }
+  in.source =
+      "    $$a$$\n\n`$$b$$` $5 and $10 \\$x\\$ [a](u$x$) ![$y$](a)\n\n"
+      "<div>\n$$html$$\n</div>\n\n```\n$$code$$\n```\n\n$z$";
+  Check(FormulaRanges(in.source).size() == 1, "V105-02 excluded regions");
+  in.source = "Before $$a*b*c\\!$$ and $$x_1$$ then $z$";
+  auto literal = Render(in);
+  Check(literal.formulas.size() == 1 &&
+            literal.doc->toPlainText().startsWith(
+                "Before $$a*b*c\\!$$ and $$x_1$$ then "),
+        "V105-02 literal double dollars preserve punctuation");
+  const QString sum = "\\sum_{i=1}^{n}a_i";
+  if (qEnvironmentVariableIsSet("MARKPAD_SHOTS")) {
+    QImage sheet(820, 610, QImage::Format_RGB32);
+    sheet.fill(Qt::white);
+    QPainter painter(&sheet);
+    auto label = QApplication::font();
+    label.setPixelSize(22);
+    painter.setFont(label);
+    painter.drawText(230, 35, "Line");
+    painter.drawText(540, 35, "Block");
+    QStringList names{"Normal", "Bold", "Italic", "Bold Italic"};
+    for (int i = 0; i < 4; ++i) {
+      int y = 115 + i * 140;
+      painter.drawText(25, y, names[i]);
+      for (bool block : {false, true}) {
+        auto result = Math(sum + "+\\alpha_2", block, FormulaFont(i));
+        painter.drawImage(block ? 540 : 230, y - result.baseline, result.image);
+      }
+    }
+    painter.end();
+    Check(sheet.save(qEnvironmentVariable("MARKPAD_SHOTS") +
+                     "/formula-styles.png"),
+          "V105-08 comparison");
+  }
+  using Font = texrender::FontStyle;
+  const Font fonts[]{Font::kNormal, Font::kBold, Font::kItalic,
+                     Font::kBoldItalic};
+  for (int style = 0; style < 4; ++style) {
+    in.style.formulaFont = FormulaFont(style);
+    for (bool firstBlock : {false, true}) {
+      auto line = "***$" + sum + "$***", block = "$$" + sum + "$$";
+      in.source = firstBlock ? block + "\n" + line + "\n" + block
+                             : line + "\n" + block + "\n" + line;
+      auto doc = Render(in);
+      Check(doc.formulas.size() == 3 && doc.fallback == 0,
+            "V105-04 cache order");
+      int index = 0;
+      for (const auto& span : doc.spans) {
+        if (span.kind != "formula") continue;
+        bool display = (index++ % 2 == 0) == firstBlock;
+        texrender::Options options;
+        options.font_style = fonts[style];
+        options.formula_style = display ? texrender::FormulaStyle::kBlock
+                                        : texrender::FormulaStyle::kLine;
+        auto expected = std::get<texrender::Image>(texrender::Render(
+            sum.toStdString(), texrender::Format::kPng, options));
+        QTextCursor cursor(doc.doc.get());
+        cursor.setPosition(span.visual.b);
+        auto fmt = cursor.charFormat();
+        auto image =
+            doc.doc
+                ->resource(QTextDocument::ImageResource,
+                           QUrl(fmt.stringProperty(QTextFormat::ImageName)))
+                .value<QImage>();
+        auto metrics = Math(sum, display, in.style.formulaFont);
+        Check(image == QImage::fromData(expected.bytes.data(),
+                                        expected.bytes.size()) &&
+                  metrics.width == expected.width &&
+                  metrics.height == expected.height &&
+                  metrics.baseline == expected.baseline &&
+                  fmt.doubleProperty(QTextFormat::ImageWidth) ==
+                      expected.width * in.style.formulaSize / 32. &&
+                  fmt.doubleProperty(QTextFormat::ImageHeight) ==
+                      expected.height * in.style.formulaSize / 32.,
+              "V105-04 direct API comparison");
+      }
+      Check(index == 3, "V105-04 three occurrences");
+    }
+  }
+  for (QString expression :
+       {R"(\lim_{x\to 0}\frac{\sin x}{x})", R"(\int_0^1 x^2\,dx)",
+        R"(\frac{1}{\sqrt[3]{x^2+1}}\tag{A.2})",
+        R"(\sqrt{x}+\sqrt[2]{x}+\sqrt[\sqrt[3]{n}]{x})", R"(\tag{1}E=mc^2)",
+        R"(E=mc^2\tag{1})",
+        R"(\ldots\cdots\vdots\ddots\iddots\dotsc\dotso\dotsb\dotsm\dotsi...)",
+        R"(\bigoplus_{i=1}^{n}V_i)", R"(A\longmapsto B\therefore A\neq B)",
+        R"(\mathbf{x}\mathrm{kg}\mathbb{R})"}) {
+    in.source = "$" + expression + "$\n$$" + expression + "$$";
+    auto r = Render(in);
+    Check(r.formulas.size() == 2 && !r.fallback, "V105-06 " + expression);
+  }
+  for (int extra : {0, 1}) {
+    in.source = "$a" + QString(4094 + extra, ' ') + "b$ $" +
+                QString(32 + extra, '{') + "x" + QString(32 + extra, '}') + "$";
+    auto r = Render(in);
+    Check(r.formulas.size() == 2 && r.fallback == extra * 2, "V105-06 limits");
+  }
+  in.source = "😀 $a^$ $a^$ $\\sqrt[$ $x\\tag{}$ $\\tag{1}x\\tag{2}$ $x<y$";
+  auto errors = Render(in);
+  Check(errors.fallback == 5 && errors.html.contains("alt=\"$x&lt;y$\"") &&
+            errors.formulas[0].errorPosition == errors.formulas[0].body.b &&
+            errors.formulas[1].errorPosition == errors.formulas[1].body.b,
+        "V105-06 repeated errors, positions and recovery");
+  in.source = "Before\n$$\\frac{1}{\\frac{1}{x}}\\tag{1}$$\nAfter";
+  in.style.formulaSize = 120;
+  in.style.page = QPageLayout(QPageSize(QSizeF(400, 150), QPageSize::Point),
+                              QPageLayout::Portrait, {}, QPageLayout::Point);
+  auto pages = Render(in);
+  auto block = pages.doc->begin().next();
+  // Qt leaves the block origin before the page break and moves the line.
+  auto origin = pages.doc->documentLayout()->blockBoundingRect(block).topLeft();
+  auto rect = block.layout()->lineAt(0).rect().translated(origin);
+  auto pageHeight = pages.doc->pageSize().height();
+  Check(pages.fallback == 0 && pages.formulas.size() == 1 &&
+            rect.top() >= pageHeight && rect.height() <= pageHeight + 0.1 &&
+            int(rect.top() / pageHeight) ==
+                int((rect.bottom() - 0.1) / pageHeight),
+        "V105-07 oversized block moves and fits a single page");
+}
 }  // namespace
 int main(int argc, char** argv) {
   QApplication app(argc, argv);
+  FormulaChecks();
   QTemporaryDir tmp;
   Check(tmp.isValid(), "temporary profile");
   QDir dir(argv[1]);

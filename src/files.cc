@@ -182,6 +182,25 @@ bool Window::Save(bool as) {
   return true;
 }
 
+bool PaintPages(QPagedPaintDevice& device, QTextDocument& doc,
+                const Style& style, double fit,
+                const std::function<bool(int)>& cancelled) {
+  QPainter painter;
+  if (!painter.begin(&device)) return false;
+  for (int page = 0; page < doc.pageCount(); ++page) {
+    if ((cancelled && cancelled(page)) || (page && !device.newPage())) {
+      if (auto* printer = dynamic_cast<QPrinter*>(&device)) printer->abort();
+      return false;
+    }
+    painter.save();
+    painter.scale(device.logicalDpiX() * fit / 72.,
+                  device.logicalDpiY() * fit / 72.);
+    DrawPage(painter, doc, style, page);
+    painter.restore();
+  }
+  return painter.end();
+}
+
 void Window::Output(QString type) {
   const bool printing = type == "print", html = type == "html";
   QString destination;
@@ -266,30 +285,13 @@ void Window::Output(QString type) {
       pdf->setResolution(720);
       device = pdf.get();
     }
-    QPainter p;
-    bool ok = p.begin(device);
     auto& doc = *result->doc;
-    int count = doc.pageCount();
-    progress.setRange(0, count);
-    for (int i = 0; ok && i < count; ++i) {
+    progress.setRange(0, doc.pageCount());
+    bool ok = PaintPages(*device, doc, input.style, fit, [&](int i) {
       progress.setValue(i);
       QCoreApplication::processEvents();
-      if (progress.wasCanceled()) {
-        ok = false;
-        break;
-      }
-      if (i && !device->newPage()) {
-        ok = false;
-        break;
-      }
-      p.save();
-      p.scale(device->logicalDpiX() * fit / 72.,
-              device->logicalDpiY() * fit / 72.);
-      DrawPage(p, doc, input.style, i);
-      p.restore();
-    }
-    if (printing && !ok) printer.abort();
-    if (p.isActive()) ok = p.end() && ok;
+      return progress.wasCanceled();
+    });
     pdf.reset();
     if (progress.wasCanceled()) return;
     if (!ok)

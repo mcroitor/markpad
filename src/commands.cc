@@ -82,10 +82,12 @@ void Window::Equation(int pos, bool display) {
   auto& view = mode ? visual->model : data;
   Selection range = session.pos;
   bool existing = false;
+  Selection compactSource{};
   for (auto& f : view.formulas)
     if (pos >= f.source.a && pos < f.source.b) {
       range = f.body;
       display = f.display;
+      if (f.compact) compactSource = f.source;
       existing = true;
       break;
     }
@@ -124,7 +126,7 @@ void Window::Equation(int pos, bool display) {
     layout->addWidget(
         new QLabel(tr("Closing applies changes. Press Esc to cancel.")));
   layout->addWidget(buttons);
-  auto update = [=, &dialog] {
+  auto update = [=, &dialog, font = prefs.style.formulaFont] {
     auto text = field->toPlainText();
     dialog.valid =
         !text.trimmed().isEmpty() &&
@@ -137,11 +139,10 @@ void Window::Equation(int pos, bool display) {
                                 "or trailing spaces."));
       return;
     }
-    QString err;
-    double baseline = 0;
-    auto image = Math(text, err, baseline);
+    auto result = Math(text, display, font);
+    auto& image = result.image;
     if (image.isNull())
-      preview->setText(err);
+      preview->setText(result.Diagnostic());
     else
       preview->setPixmap(
           QPixmap::fromImage(image.width() > 450 || image.height() > 150
@@ -160,6 +161,16 @@ void Window::Equation(int pos, bool display) {
     QString body = field->toPlainText();
     if (!existing)
       body = display ? "\n\n$$\n" + body + "\n$$\n\n" : "$" + body + "$";
+    else if (compactSource.b && body.contains('\n')) {
+      auto raw = session.text.body.mid(compactSource.a,
+                                       compactSource.b - compactSource.a);
+      int open = raw.indexOf("$$");
+      raw.replace(range.a - compactSource.a, range.b - range.a, body);
+      raw.insert(raw.lastIndexOf("$$"), "\n" + raw.left(open));
+      raw.insert(open + 2, "\n");
+      range = compactSource;
+      body = raw;
+    }
     Edit(range, body);
   }
   stack->currentWidget()->setFocus();

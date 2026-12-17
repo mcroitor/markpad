@@ -5,17 +5,20 @@
 #include <QFile>
 #include <QPainter>
 #include <QPdfWriter>
+#include <QPrintEngine>
+#include <QPrinter>
+#include <QPrinterInfo>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
 
-#include "../prototype/print.h"
 #include "editor.h"
 
 // Explicitly invoked only under an isolated queue or Microsoft Print to PDF.
 int main(int argc, char** argv) {
   QApplication app(argc, argv);
-  if (argc != 3) return 2;
+  const bool capture = argc == 4 && QString(argv[3]) == "--print";
+  if (argc != 3 && !capture) return 2;
   QTemporaryDir profile;
   QString path = QFileInfo(argv[1]).absoluteFilePath();
   if (!profile.isValid() || !QFileInfo::exists(path) ||
@@ -26,6 +29,7 @@ int main(int argc, char** argv) {
   QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
                      profile.path());
   Preferences prefs;
+  prefs.recovery = false;
   prefs.style.numbers = true;
   prefs.style.contents = true;
   prefs.Store();
@@ -33,6 +37,10 @@ int main(int argc, char** argv) {
   window.show();
   window.Start(path);
   if (!QTest::qWaitForWindowExposed(&window)) return 9;
+  // Exercise the same unsaved revision for every zoom and output device.
+  auto* source = window.findChild<QPlainTextEdit*>("source");
+  source->moveCursor(QTextCursor::End);
+  source->insertPlainText("\n\nUNSAVED-REVISION");
   window.findChild<QAction*>("mode2")->trigger();
   auto* surface = window.findChild<Surface*>();
   auto& result = surface->model;
@@ -93,15 +101,8 @@ int main(int argc, char** argv) {
     QPdfWriter pdf(QString("export-%1.pdf").arg(z));
     pdf.setPageLayout(layout);
     pdf.setResolution(720);
-    QPainter printer(&pdf);
-    if (!printer.isActive()) return 5;
-    QList<QImage> images;
+    if (!PaintPages(pdf, doc, prefs.style, 1)) return 5;
     for (int i = 0; i < doc.pageCount(); ++i) {
-      if (i && !pdf.newPage()) return 6;
-      printer.save();
-      printer.scale(10, 10);
-      DrawPage(printer, doc, prefs.style, i);
-      printer.restore();
       QImage image(layout.fullRectPoints().size() * 2, QImage::Format_RGB32);
       image.fill(Qt::white);
       QPainter painter(&image);
@@ -109,9 +110,30 @@ int main(int argc, char** argv) {
       DrawPage(painter, doc, prefs.style, i);
       painter.end();
       if (!image.save(QString("map-%1-%2.png").arg(z).arg(i))) return 7;
-      images.append(image);
     }
-    if (!printer.end() || !PrintCapture(images, QString("print-%1.pdf").arg(z)))
+    if (capture) {
+#ifdef Q_OS_WIN
+      const QString name = "Microsoft Print to PDF";
+      auto info = QPrinterInfo::printerInfo(name);
+      if (info.isNull() ||
+          info.makeAndModel().compare(name, Qt::CaseInsensitive))
+        return 8;
+      QPrinter printer(info, QPrinter::HighResolution);
+      if (!printer.isValid() || printer.printerName() != name ||
+          printer.outputFormat() != QPrinter::NativeFormat)
+        return 8;
+      printer.setPageLayout(layout);
+      printer.setFullPage(true);
+      // QPrinter::setOutputFileName would switch to Qt's own PDF writer.
+      auto file = QDir::toNativeSeparators(
+          QDir().absoluteFilePath(QString("print-%1.pdf").arg(z)));
+      printer.printEngine()->setProperty(QPrintEngine::PPK_OutputFileName,
+                                         file);
+      if (!PaintPages(printer, doc, prefs.style, 1)) return 8;
+#else
+      qCritical() << "No isolated virtual print queue configured";
       return 8;
+#endif
+    }
   }
 }

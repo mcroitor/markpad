@@ -10,6 +10,7 @@
 
 #include "session.h"
 
+enum class FormulaFont { Normal, Bold, Italic, BoldItalic };
 struct Style {
   QPageLayout page{QPageSize(QPageSize::A4), QPageLayout::Portrait,
                    QMarginsF(20, 20, 20, 20), QPageLayout::Millimeter};
@@ -17,6 +18,7 @@ struct Style {
   QFont code;
   QFont codeBlock;
   int formulaSize = 11;
+  FormulaFont formulaFont = FormulaFont::Normal;
   int spacing = 6, leading = 115, indent = 0;
   Qt::Alignment alignment = Qt::AlignLeft;
   bool numbers = false, contents = false;
@@ -41,6 +43,8 @@ struct Formula {
   Selection source, body;
   QString error;
   bool display = false;
+  bool compact = false;
+  int errorPosition = -1;
 };
 struct Rendered {
   std::unique_ptr<QTextDocument> doc;
@@ -72,7 +76,15 @@ struct OutlineEntry {
   int level, end;
 };
 QList<OutlineEntry> DocumentOutline(const QString& source);
-QImage Math(const QString& body, QString& error, double& baseline);
+QList<Formula> FormulaRanges(const QString& source);
+struct MathResult {
+  QImage image;
+  int width = 0, height = 0, baseline = 0;
+  QString error;
+  int offset = -1;
+  QString Diagnostic(int start = 0) const;
+};
+MathResult Math(const QString& body, bool display, FormulaFont font);
 QString EscapeMarkdown(QString text);
 QString PageBreakEdit(const QString& source, Selection sel);
 void DrawPageFurniture(QPainter& painter, const Style& style,
