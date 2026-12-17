@@ -9,7 +9,7 @@
 В корне исходников, **один раз**, если указанных каталогов ещё нет:
 
 ```sh
-git -c core.autocrlf=false clone --branch 1.0.4 --depth 1 https://github.com/mcroitor/TeXRender.git .work/texrender
+git -c core.autocrlf=false clone --branch 1.0.5 --depth 1 https://github.com/mcroitor/TeXRender.git .work/texrender
 git -c core.autocrlf=false clone --branch 0.29.0.gfm.13 --depth 1 https://github.com/github/cmark-gfm.git .work/cmark
 ```
 
@@ -18,9 +18,14 @@ git -c core.autocrlf=false clone --branch 0.29.0.gfm.13 --depth 1 https://github
 Чтобы обновить существующую копию TeXRender перед запуском `tools/deps.py`:
 
 ```sh
-git -C .work/texrender fetch --depth 1 origin tag 1.0.4
-git -C .work/texrender checkout --detach 1.0.4
+git -C .work/texrender fetch --depth 1 origin tag 1.0.5
+git -C .work/texrender checkout --detach 1.0.5
 ```
+
+После обновления выполните `tools/deps.py` отдельно в каждой ОС, затем пересоберите
+все конфигурации Markpad в свежих каталогах или с `--clean-first` после имени
+конфигурации в `tools/build.py`. Структура `Options` передаётся по значению:
+нельзя смешивать заголовки 1.0.4 и библиотеку 1.0.5. CMake требует ровно 1.0.5.
 
 ### Windows · PowerShell
 
@@ -68,15 +73,27 @@ ctest --test-dir build/linux-Release --no-tests=error --output-on-failure
 
 `document` проверяет модель на копиях файлов. `workflow` использует отдельный временный профиль, реальное окно и синтетические клавиши. Для замеров D-06 при запуске `workflow` задайте `MARKPAD_BENCH=1`, для снимков — `MARKPAD_SHOTS` (существующая папка). Путь к `fixtures` передаётся первым аргументом. Для ручной проверки используйте `MARKPAD_PROFILE` с путём к временной папке и **копию** документа. Для проверки восстановления завершайте только тестовый процесс. Без переменной используется системный профиль Qt. Указанный при запуске путь открывается как документ.
 
-`python tools/exercise.py bench` запускает профиль D-06 в Release. `python tools/exercise.py print` использует только Microsoft Print to PDF в Windows или специальную временную очередь WSL из [P0](prototype/RESULTS.md), требует `.work/fixtures/pages.md`. Команда измерения `python tools/output_check.py .work/capture-win` (или `capture-linux`) использует PyMuPDF, NumPy и Pillow. Проверка переключает команды масштаба 75/100/150% реального окна, сравнивает геометрию блоков и вызывает общую процедуру рисования с захватом листов через адаптер прототипа, без взаимодействия с диалогом принтера.
+`python tools/exercise.py bench` запускает профиль D-06 в Release.
+`python tools/exercise.py print` использует Microsoft Print to PDF в Windows.
+`python tools/output_check.py .work/capture-win` сравнивает захват очереди и PDF
+с эталонами при 75/100/150% (PyMuPDF, NumPy и Pillow). Проверяются 88 формул
+в `fixtures/pages.md`. Для проверки без очереди используйте `python tools/exercise.py pdf`
+и `python tools/output_check.py .work/capture-win --pdf-only` (в Linux — `python3`
+и `.work/capture-linux`). Этот вариант не подтверждает печать. Для `math-output.md`
+добавьте `--math` к обеим командам и суффикс `-math` к пути захвата. Для сравнения
+начертаний запустите `checks` с `MARKPAD_SHOTS`, указывающим на существующий каталог.
 
 В приложении: `Alt+1`, `Alt+2`, `Alt+3` переключают режимы. `Ctrl+M` открывает формулу. `Ctrl+Shift+Enter` вставляет разрыв. `Edit → Settings` — стили, параметры бумаги и клавиши. Восстановление предлагается при запуске без аргументов. Для файлов с недоступной соседней папкой предусмотрено резервное место в профиле.
 
 ## Зависимости и права
 
 - Qt 6 — динамические библиотеки по умолчанию, статические для `MARKPAD_STATIC`. Условия зависят от модуля и комплекта (LGPL/GPL либо коммерческая лицензия); проверить уведомления конкретного комплекта перед распространением.
-- TeXRender 1.0.4 `e11367cf323a8bae44142864034175513e983490` — MIT. В `share/TeXRender` локального префикса сохраняются LICENSE, stb-LICENSE, GUST-FONT-LICENSE, LPPL-1.3c и исходный архив Latin Modern Math.
+- TeXRender 1.0.5 `3f6f9b1cbd08e626db1f5d70248d2e39b9545e70` — MIT. В `share/TeXRender` локального префикса сохраняются LICENSE, stb-LICENSE, GUST-FONT-LICENSE, LPPL-1.3c и исходный архив Latin Modern Math. CPack включает этот каталог в ZIP и DEB.
 - cmark-gfm 0.29.0.gfm.13 `587a12bb54d95ac37241377e6ddc93ea0e45439b` — BSD и уведомления компонентов в `.work/cmark/COPYING`.
-- Python/PyMuPDF, NumPy и Pillow для измерений [прототипа](prototype/RESULTS.md) не связаны с приложением.
+- Python/PyMuPDF, NumPy и Pillow нужны только для измерений.
 
-После слияния PR в `main` GitHub Actions проверяет коммит слияния и публикует GitHub Release `v0.1.N`, где `N` — номер запуска workflow. В релиз входят ZIP для Windows x64, DEB для Ubuntu 26.04 amd64 и `SHA256SUMS`. Распакуйте ZIP целиком или установите пакет командой `sudo apt install ./markpad-<версия>-ubuntu-26.04-amd64.deb`, подставив номер версии.
+Версию приложения (сейчас `1.0.1`) задаёт `project` в `CMakeLists.txt`. Перед
+следующим выпуском увеличьте её явно: номер запуска CI не влияет на версию.
+После слияния PR в `main` GitHub Actions использует тег `v<версия>` и пакеты
+ZIP для Windows x64, DEB для Ubuntu 26.04 amd64 и `SHA256SUMS`. Распакуйте ZIP
+целиком или выполните `sudo apt install ./markpad-<версия>-ubuntu-26.04-amd64.deb`.

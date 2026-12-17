@@ -1,5 +1,6 @@
 """Read the real PDFs and queue captures from tools/exercise.py print."""
 from pathlib import Path
+from contextlib import nullcontext
 import sys
 import re
 
@@ -56,24 +57,32 @@ def object_error(reference, actual, rect):
     return best[1]
 
 
-def inspect(folder):
+def inspect(folder, pdf_only=False, math=False):
     errors = []
     objects = {}
     for row in (folder / 'formulas.tsv').read_text().splitlines():
         page, *rect = row.split('\t')
         objects.setdefault(int(page), []).append(tuple(map(float,rect)))
-    if sum(map(len,objects.values())) != 88:
+    count = sum(map(len, objects.values()))
+    if math and count != 7:
+        raise ValueError('Expected 7 rendered formulas in math-output.md')
+    if not math and count != 88:
         raise ValueError('Expected 80 inline and 8 display formulas in pages.md')
     max_shift=0
     for index in range(3):
-        with fitz.open(folder / f"export-{index}.pdf") as pdf, \
-                fitz.open(folder / f"print-{index}.pdf") as capture:
-            print(index, len(pdf), "PDF pages,", len(capture), "queue pages")
-            assert len(pdf) == len(capture)
+        queue = nullcontext() if pdf_only else fitz.open(folder / f"print-{index}.pdf")
+        with fitz.open(folder / f"export-{index}.pdf") as pdf, queue as capture:
+            print(index, len(pdf), "PDF pages,", "print not checked" if pdf_only else f"{len(capture)} queue pages")
+            if not pdf_only:
+                assert len(pdf) == len(capture)
             if not set(objects).issubset(range(len(pdf))):
                 raise ValueError('Formula map points outside the output')
             text = "".join(page.get_text() for page in pdf)
-            for prefix, maximum in [("A", 80), ("R", 90), ("L", 100)]:
+            if math:
+                assert len(pdf) == 3 and set(objects) == {1, 2}
+                assert re.search(r"Operators\s+2\s+Captions\s+3", pdf[0].get_text())
+                assert "$a^$" in text
+            for prefix, maximum in ([] if math else [("A", 80), ("R", 90), ("L", 100)]):
                 matches = re.findall(prefix + r"\d{3}", text)
                 # The introduction also names the first and last A markers.
                 if prefix == "A":
@@ -81,6 +90,7 @@ def inspect(folder):
                 if matches != [f"{prefix}{i:03}" for i in range(1, maximum+1)]:
                     errors.append((index, prefix, len(matches), matches[:4], matches[-4:]))
             assert "END-OF-DOCUMENT" in text
+            assert "UNSAVED-REVISION" in text
             for i in range(len(pdf)):
                 ref = np.array(Image.open(folder / f"map-{index}-{i}.png").convert("L"))
                 if index == 0 and i == min(objects):
@@ -93,7 +103,10 @@ def inspect(folder):
                     shifted[y:bottom, x+4:right+4] = ref[y:bottom, x:right]
                     if object_error(ref, shifted, rect) != 2:
                         raise ValueError('Internal 2 pt displacement was not detected')
-                for name, page in [("export", pdf[i]), ("queue", capture[i])]:
+                pages = [("export", pdf[i])]
+                if not pdf_only:
+                    pages.append(("queue", capture[i]))
+                for name, page in pages:
                     raw = page.get_pixmap(dpi=144, colorspace=fitz.csGRAY)
                     img = np.frombuffer(raw.samples, np.uint8).reshape(raw.height, raw.width)
                     delta = max(abs(extent(ref) - extent(img)).max(),line_error(ref,img))
@@ -110,4 +123,5 @@ def inspect(folder):
 
 
 if __name__ == "__main__":
-    sys.exit(0 if inspect(Path(sys.argv[1])) else 1)
+    sys.exit(0 if inspect(Path(sys.argv[1]), "--pdf-only" in sys.argv,
+                          "--math" in sys.argv) else 1)

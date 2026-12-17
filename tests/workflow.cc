@@ -2,6 +2,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QElapsedTimer>
@@ -10,6 +12,7 @@
 #include <QInputDialog>
 #include <QInputMethodEvent>
 #include <QKeySequenceEdit>
+#include <QLabel>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPushButton>
@@ -47,6 +50,19 @@ int main(int argc, char** argv) {
   QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
   QDir fixtures(argv[1]);
   qInfo() << qVersion() << app.platformName();
+  {
+    Window window;
+    const auto previous = app.applicationVersion();
+    app.setApplicationVersion("9.8.7");
+    QTimer::singleShot(0, &window, [&] {
+      auto* box = qobject_cast<QMessageBox*>(app.activeModalWidget());
+      Check(box && box->text().contains("Markpad " + app.applicationVersion()),
+            "V105-09 About uses the running application version");
+      box->accept();
+    });
+    window.findChild<QAction*>("about")->trigger();
+    app.setApplicationVersion(previous);
+  }
   for (QString variant : {"lf.md", "crlf-bom.md"}) {
     auto original = fixtures.filePath("preserve-" + variant);
     auto path = dir.filePath(variant);
@@ -424,9 +440,50 @@ int main(int argc, char** argv) {
             "R-19 upper padding stays on second page");
     }
   }
+  {
+    const auto path = dir.filePath("math-style.md");
+    const QByteArray original = "\xef\xbb\xbf$x_1$\r\n$$x_1$$\r\n";
+    Check(AtomicWrite(path, original).isEmpty(), "V105-03 BOM fixture");
+    QSettings profile;
+    profile.setValue("formulaFontStyle", "unknown");
+    profile.sync();
+    Preferences old;
+    old.Load();
+    Check(old.style.formulaFont == FormulaFont::Normal, "V105-03 fallback");
+    Window w;
+    w.show();
+    w.Start(path);
+    w.findChild<QAction*>("mode2")->trigger();
+    auto* view = w.findChild<Surface*>();
+    view->Select({0, 5});
+    view->moved();
+    auto selected = view->Selected();
+    for (int i : {1, 2, 3, -1, 0}) {
+      QTimer::singleShot(0, &w, [&] {
+        auto* dlg = qobject_cast<QDialog*>(app.activeModalWidget());
+        auto* combo = dlg->findChild<QComboBox*>("formulaFontStyle");
+        Check(combo && combo->count() == 4, "V105-03 choices");
+        combo->setCurrentIndex(qMax(0, i));
+        dlg->findChild<QDialogButtonBox*>()
+            ->button(i < 0 ? QDialogButtonBox::Cancel : QDialogButtonBox::Ok)
+            ->click();
+      });
+      w.findChild<QAction*>("settings")->trigger();
+      Preferences loaded;
+      loaded.Load();
+      Check(int(loaded.style.formulaFont) == (i < 0 ? 3 : i) &&
+                view->Selected().a == selected.a &&
+                view->Selected().b == selected.b &&
+                !w.findChild<QAction*>("undo")->isEnabled(),
+            "V105-03 persisted style, selection, cancel");
+    }
+    w.findChild<QAction*>("save")->trigger();
+    Check(Read(path) == original, "V105-03 unchanged file");
+  }
   for (auto mode : {"mode1", "mode2"}) {
     const QString text =
-        "Start $x_1^2$ then $x_1^2$.\n\n$$\n\\frac{1}{2}\n$$\n\nInvalid $a^$.";
+        "Start $x_1^2$ then $x_1^2$.\n\n$$\n\\frac{1}{2}\n$$\n\nInvalid "
+        "$a^$.\n  $$  x_1  $$ ";
     const auto path = dir.filePath("equations.md");
     Check(AtomicWrite(path, text.toUtf8()).isEmpty(), "V06 equation fixture");
     Window w;
@@ -440,7 +497,8 @@ int main(int argc, char** argv) {
       app.processEvents();
     };
     run(mode);
-    auto click = [&](int index, double fraction, bool cancel) {
+    auto click = [&](int index, double fraction, bool cancel,
+                     bool multiline = false) {
       const auto formula = surface->model.formulas.at(index);
       auto left = surface->model.ToView(formula.source.a);
       auto right = surface->model.ToView(formula.source.b);
@@ -461,12 +519,16 @@ int main(int argc, char** argv) {
               "V06 exact formula source");
         opened = true;
         edit->selectAll();
-        edit->insertPlainText("\\sqrt{x+1}");
+        edit->insertPlainText(multiline ? "x_2\n+y" : "\\sqrt{x+1}");
         if (qEnvironmentVariableIsSet("MARKPAD_SHOTS") && index == 2)
           dialog->grab().save(qEnvironmentVariable("MARKPAD_SHOTS") +
                               "/formula.png");
         if (cancel)
           QTest::keyClick(edit, Qt::Key_Escape);
+        else if (multiline)
+          dialog->findChild<QDialogButtonBox*>()
+              ->button(QDialogButtonBox::Apply)
+              ->click();
         else
           dialog->close();
       });
@@ -475,8 +537,11 @@ int main(int argc, char** argv) {
       Check(opened, "V06 double-click formula");
       QString expected = text;
       if (!cancel) {
-        expected.replace(formula.body.a, formula.body.b - formula.body.a,
-                         "\\sqrt{x+1}");
+        if (multiline)
+          expected.replace("  $$  x_1  $$ ", "  $$\n  x_2\n+y  \n  $$ ");
+        else
+          expected.replace(formula.body.a, formula.body.b - formula.body.a,
+                           "\\sqrt{x+1}");
         Check(surface->model.formulas.at(index).error.isEmpty(),
               "V06 refreshed formula");
       }
@@ -484,6 +549,11 @@ int main(int argc, char** argv) {
       Check(source->toPlainText() == expected,
             "V06 update only selected expression");
       if (!cancel) run("undo");
+      if (multiline) {
+        run("redo");
+        Check(source->toPlainText() == expected, "V105-05 redo conversion");
+        run("undo");
+      }
       Check(source->toPlainText() == text &&
                 !w.findChild<QAction*>("undo")->isEnabled(),
             "V06 single undo or cancel");
@@ -493,6 +563,63 @@ int main(int argc, char** argv) {
     click(0, .2, true);
     click(2, .75, false);
     click(3, .5, false);
+    click(4, .5, false);
+    click(4, .5, false, true);
+    auto last = surface->model.formulas.last().source;
+    surface->Select({last.a, last.a});
+    surface->moved();
+    bool previewChecked = false;
+    QTimer::singleShot(0, &w, [&] {
+      auto* dlg = qobject_cast<QDialog*>(app.activeModalWidget());
+      Check(dlg && dlg->windowTitle().contains("Display"),
+            "V105-05 Enter opens block");
+      auto* field = dlg->findChild<QPlainTextEdit*>();
+      const QString sum = "\\sum_{i=1}^{n}a_i";
+      field->setPlainText(sum);
+      auto expected = Math(sum, true, surface->prefs.style.formulaFont);
+      for (auto* label : dlg->findChildren<QLabel*>()) {
+        if (label->pixmap().isNull()) continue;
+        previewChecked =
+            label->pixmap().toImage().convertToFormat(
+                QImage::Format_ARGB32_Premultiplied) ==
+            expected.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+      }
+      dlg->findChild<QDialogButtonBox*>()
+          ->button(QDialogButtonBox::Cancel)
+          ->click();
+    });
+    QTest::keyClick(surface, Qt::Key_Return);
+    Check(previewChecked && !w.findChild<QAction*>("undo")->isEnabled(),
+          "V105-05 block preview and cancel");
+    surface->Select(last);
+    surface->moved();
+    run("copy");
+    Check(app.clipboard()->text() == text.mid(last.a),
+          "V105-05 exact compact copy");
+    run("mode0");
+    source->moveCursor(QTextCursor::Start);
+    QTimer::singleShot(0, &w, [&] {
+      auto* dlg = qobject_cast<QDialog*>(app.activeModalWidget());
+      Check(dlg && dlg->windowTitle().contains("Inline"), "V105-05 Ctrl+M");
+      auto* field = dlg->findChild<QPlainTextEdit*>();
+      auto* apply =
+          dlg->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply);
+      field->setPlainText("x\ny");
+      Check(!apply->isEnabled(), "V105-05 inline newline rejected");
+      field->setPlainText("x");
+      dlg->close();
+    });
+    QTest::keyClick(source, Qt::Key_M, Qt::ControlModifier);
+    Check(source->toPlainText() == text, "V105-05 new formula discarded");
+    source->moveCursor(QTextCursor::End);
+    source->insertPlainText("\n");
+    run("paste");
+    run("save");
+    Window reopened;
+    reopened.Start(path);
+    Check(reopened.findChild<QPlainTextEdit*>("source")->toPlainText() ==
+              text + "\n" + text.mid(last.a),
+          "V105-05 paste, save and reopen");
   }
   {
     for (const auto& file :

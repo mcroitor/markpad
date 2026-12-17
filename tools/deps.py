@@ -8,7 +8,7 @@ os_name = "win" if sys.platform == "win32" else "linux"
 pins = {
     "cmark": ("587a12bb54d95ac37241377e6ddc93ea0e45439b",
               ["-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DCMARK_TESTS=OFF", "-DCMARK_SHARED=OFF"]),
-    "texrender": ("e11367cf323a8bae44142864034175513e983490",
+    "texrender": ("3f6f9b1cbd08e626db1f5d70248d2e39b9545e70",
                   ["-UTEXRENDER_VERSION", "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTING=OFF"]),
 }
 for name in sys.argv[1:] or pins:

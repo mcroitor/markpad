@@ -12,6 +12,10 @@
 class QStackedWidget;
 class QLabel;
 class QPrinter;
+class QPagedPaintDevice;
+bool PaintPages(QPagedPaintDevice& device, QTextDocument& doc,
+                const Style& style, double fit,
+                const std::function<bool(int)>& cancelled = {});
 class QToolBar;
 class QMenu;
 class QTreeWidget;

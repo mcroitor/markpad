@@ -65,8 +65,39 @@ class Source : public QPlainTextEdit {
 };
 class Highlight : public QSyntaxHighlighter {
  public:
-  explicit Highlight(QTextDocument* d) : QSyntaxHighlighter(d) {}
+  explicit Highlight(QTextDocument* d)
+      : QSyntaxHighlighter(static_cast<QObject*>(d)) {
+    connect(d, &QTextDocument::contentsChange, this,
+            [this, d](int, int removed, int added) {
+              if (!removed && !added) return;
+              auto source = d->toPlainText();
+              bool had = !formulas.empty();
+              formulas = source.contains('$') ? FormulaRanges(source)
+                                              : QList<Formula>{};
+              if ((had || !formulas.empty()) && !pending) {
+                pending = true;
+                QTimer::singleShot(0, this, [this] {
+                  pending = false;
+                  rehighlight();
+                });
+              }
+            });
+    setDocument(d);
+  }
+
+ private:
+  QList<Formula> formulas;
+  bool pending = false;
   void highlightBlock(const QString& line) override {
+    int start = currentBlock().position();
+    auto it = std::lower_bound(
+        formulas.cbegin(), formulas.cend(), start,
+        [](const Formula& f, int at) { return f.source.b <= at; });
+    if (it != formulas.cend() && it->display && it->source.a <= start) {
+      setCurrentBlockState(0);
+      setFormat(0, line.size(), QColor("#9d68c7"));
+      return;
+    }
     bool fenced = previousBlockState() == 1;
     bool boundary =
         line.trimmed().startsWith("```") || line.trimmed().startsWith("~~~");
@@ -79,7 +110,7 @@ class Highlight : public QSyntaxHighlighter {
         QRegularExpression(R"(^ {0,3}#{1,6} .*)"),
         QRegularExpression(R"((?:^ *(?:[-+*>]|\d+\.) |[*_~`]+))"),
         QRegularExpression(R"(!?\[.*?\]\(.*?\)|`[^`]*`)"),
-        QRegularExpression(R"(\$.*?\$|^ *<!-- pagebreak --> *$)")};
+        QRegularExpression(R"(^ *<!-- pagebreak --> *$)")};
     static const QColor colors[]{"#4288ce", "#ba7760", "#348f83", "#9d68c7"};
     for (int i = 0; i < patterns.size(); ++i) {
       auto matches = patterns[i].globalMatch(line);
@@ -88,6 +119,8 @@ class Highlight : public QSyntaxHighlighter {
         setFormat(m.capturedStart(), m.capturedLength(), colors[i]);
       }
     }
+    for (; it != formulas.cend() && it->source.a < start + line.size(); ++it)
+      setFormat(it->source.a - start, it->source.b - it->source.a, colors[3]);
   }
 };
 constexpr auto mime_name = "application/x-markpad-markdown-v1";
@@ -351,7 +384,9 @@ void Window::Setup() {
            "In Markdown, View → Document Tree shows the outline on the right. "
            "Choose a heading, table, image or link to jump to its end. "
            "Format text, lists, links, images and GFM tables from Format. Use "
-           "$E=mc^2$ or separate $$ lines for TeXRender expressions. "
+           "$E=mc^2$ for inline math. Use $$E=mc^2$$ on its own line or "
+           "separate $$ lines for a centered block. Settings → WYSIWYG → "
+           "Formula font style applies to all formulas. "
            "Double-click a formula to edit its LaTeX source. Close to apply, "
            "or press Esc to cancel. Use Format → Page Break to "
            "start a new page. Raw HTML stays literal. See Settings → Shortcuts "
@@ -359,8 +394,9 @@ void Window::Setup() {
   });
   Add(help, "about", tr("About"), {}, [this] {
     QMessageBox::about(this, tr("About Markpad"),
-                       tr("Markpad — Yet Another Markdown Editor\nQt 6 · "
-                          "cmark-gfm · TeXRender"));
+                       tr("Markpad %1 — Yet Another Markdown Editor\nQt 6 · "
+                          "cmark-gfm · TeXRender")
+                           .arg(qApp->applicationVersion()));
   });
 }
 void Window::SetupOutline(QMenu* view) {
@@ -642,7 +678,7 @@ void Window::Insert(QString text, bool external) {
     if (!external && text.size() == 1 && text[0].isLetterOrNumber() &&
         session.pos.a == p && p > 0 && p + 1 < s.size() &&
         s[p - 1].isLetterOrNumber() && s[p].isLetterOrNumber() &&
-        !prefs.style.contents && v.a == v.b) {
+        !prefs.style.contents && !data.fallback && v.a == v.b) {
       auto span = std::find_if(
           data.spans.begin(), data.spans.end(), [&](const Span& x) {
             return x.direct && x.kind == "text" && x.source.a < p &&

@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QImageReader>
+#include <QMap>
 #include <QPainter>
 #include <QRegularExpression>
 #include <QSvgRenderer>
@@ -21,9 +22,46 @@
 #include <QXmlStreamReader>
 #include <algorithm>
 #include <mutex>
+#include <tuple>
 
 using Node = cmark_node;
 namespace {
+// Qt's image layout ignores baselineOffset. AlignBaseline reserves the
+// format font's (integer) descent. Reserve at least the ink below the
+// math baseline and paint only the exact, unrounded formula rectangle.
+constexpr int mathObject = QTextFormat::UserObject + 1;
+constexpr int mathAscent = QTextFormat::UserProperty + 1;
+class MathObject final : public QObject, public QTextObjectInterface {
+  Q_OBJECT
+  Q_INTERFACES(QTextObjectInterface)
+ public:
+  using QObject::QObject;
+  QSizeF intrinsicSize(QTextDocument*, int, const QTextFormat& fmt) override {
+    auto ascent = fmt.doubleProperty(mathAscent);
+    auto height = fmt.doubleProperty(QTextFormat::ImageHeight);
+    if (ascent > 0)
+      height = ascent + QFontMetrics(fmt.toCharFormat().font()).descent();
+    return {fmt.doubleProperty(QTextFormat::ImageWidth), height};
+  }
+  void drawObject(QPainter* painter, const QRectF& rect, QTextDocument* doc,
+                  int, const QTextFormat& fmt) override {
+    auto name = fmt.stringProperty(QTextFormat::ImageName);
+    auto image =
+        doc->resource(QTextDocument::ImageResource, QUrl(name)).value<QImage>();
+    painter->save();
+    // Filter when downsampling; filtering a second time in the printer's
+    // high-resolution rasterizer can wash out thin fraction rules.
+    const auto deviceWidth = painter->deviceTransform().mapRect(rect).width();
+    painter->setRenderHint(QPainter::SmoothPixmapTransform,
+                           deviceWidth < image.width());
+    painter->drawImage(
+        QRectF(rect.topLeft(),
+               QSizeF(fmt.doubleProperty(QTextFormat::ImageWidth),
+                      fmt.doubleProperty(QTextFormat::ImageHeight))),
+        image);
+    painter->restore();
+  }
+};
 std::mutex parser_mutex;
 using Tree = std::unique_ptr<Node, decltype(&cmark_node_free)>;
 
@@ -166,18 +204,72 @@ class ParsedSource {
   }
   Tree Parse(QList<Formula>& formulas) const {
     auto root = ParseGfm(utf);
-    Scan(root.get(), formulas);
+    QList<Selection> literalPairs;
+    Scan(root.get(), formulas, &literalPairs);
     QByteArray masked = utf;
+    for (auto range : literalPairs) {
+      int first = std::lower_bound(offsets.begin(), offsets.end(), range.a) -
+                  offsets.begin();
+      for (int j = first; offsets[j] < range.b; ++j) masked[j] = '\x02';
+    }
+    QList<int> blockStarts;
     for (const auto& f : formulas) {
       int first = std::lower_bound(offsets.begin(), offsets.end(), f.source.a) -
                   offsets.begin();
       for (int j = first; j < masked.size() && offsets[j] < f.source.b; ++j)
-        if (masked[j] != '\n') masked[j] = '\x01';
+        if (masked[j] != '\n') masked[j] = f.display ? ' ' : '\x01';
+      if (f.display) blockStarts.append(first);
     }
-    if (!formulas.empty()) root = ParseGfm(masked);
+    // A thematic break interrupts paragraphs on either side, even without
+    // blank lines. Keep line numbers and all non-formula columns unchanged.
+    if (!blockStarts.empty()) {
+      QByteArray blocks;
+      int from = 0;
+      for (int start : blockStarts) {
+        blocks.append(masked.constData() + from, start - from);
+        blocks.append("***");
+        from = start + 2;
+      }
+      blocks.append(masked.constData() + from, masked.size() - from);
+      masked.swap(blocks);
+    }
+    if (!formulas.empty() || !literalPairs.empty()) root = ParseGfm(masked);
+    // Markdown emphasis and punctuation escapes inside a literal $$ pair
+    // must not change its spelling. Restore it after inline parsing.
+    if (!literalPairs.empty()) {
+      auto* it = cmark_iter_new(root.get());
+      auto pair = literalPairs.cbegin();
+      while (pair != literalPairs.cend() &&
+             cmark_iter_next(it) != CMARK_EVENT_DONE) {
+        auto* node = cmark_iter_get_node(it);
+        if (cmark_node_get_type(node) != CMARK_NODE_TEXT) continue;
+        auto range = Range(node);
+        while (pair != literalPairs.cend() && pair->a < range.a) ++pair;
+        if (pair == literalPairs.cend() || pair->b > range.b) continue;
+        QByteArray value(cmark_node_get_literal(node));
+        int from = 0;
+        while (pair != literalPairs.cend() && pair->b <= range.b) {
+          auto raw = s.mid(pair->a, pair->b - pair->a).toUtf8();
+          int pos = value.indexOf(QByteArray(raw.size(), '\x02'), from);
+          if (pos >= 0) {
+            value.replace(pos, raw.size(), raw);
+            from = pos + raw.size();
+          }
+          ++pair;
+        }
+        cmark_node_set_literal(node, value.constData());
+      }
+      cmark_iter_free(it);
+    }
     return root;
   }
 
+  QList<Formula> Ranges() const {
+    std::lock_guard guard(parser_mutex);
+    QList<Formula> formulas;
+    Scan(ParseGfm(utf).get(), formulas);
+    return formulas;
+  }
   QString Title(Node* node, const QList<Formula>& formulas) const {
     QString title = Label(node);
     if (!title.contains(QChar(1))) return title;
@@ -264,7 +356,8 @@ class ParsedSource {
   }
 
  private:
-  void Scan(Node* root, QList<Formula>& formulas) const {
+  void Scan(Node* root, QList<Formula>& formulas,
+            QList<Selection>* literalPairs = nullptr) const {
     QVector<bool> literal(s.size() + 1);
     auto* it = cmark_iter_new(root);
     while (auto event = cmark_iter_next(it)) {
@@ -278,35 +371,85 @@ class ParsedSource {
         std::fill(literal.begin() + r.a, literal.begin() + r.b, true);
       if (kind == "link") {
         auto* last = cmark_node_last_child(n);
-        if (last)
-          std::fill(literal.begin() + qBound(r.a, Range(last).b, r.b),
-                    literal.begin() + r.b, true);
+        const bool label = r.a < r.b && s[r.a] == '[';
+        int end = label && last ? qBound(r.a, Range(last).b, r.b) : r.a;
+        std::fill(literal.begin() + end, literal.begin() + r.b, true);
       }
     }
     cmark_iter_free(it);
-    static const QRegularExpression display(
-        R"((?m)^ *\$\$ *\n([\s\S]*?)\n *\$\$ *$)");
-    auto matches = display.globalMatch(s);
-    while (matches.hasNext()) {
-      auto m = matches.next();
-      int a = m.capturedStart(), b = m.capturedEnd();
-      if (literal[a]) continue;
-      formulas.append(
-          {{a, b}, {int(m.capturedStart(1)), int(m.capturedEnd(1))}, {}, true});
-      std::fill(literal.begin() + a, literal.begin() + b, true);
-    }
     auto escaped = [&](int n) {
       int p = n;
       while (p && s[p - 1] == '\\') --p;
       return (n - p) % 2;
     };
+    int pending = -1, bodyStart = -1;
+    auto pad = [](QChar c) { return c == ' ' || c == '\t'; };
+    for (int a = 0, b; a < s.size(); a = b + 1) {
+      b = s.indexOf('\n', a);
+      if (b < 0) b = s.size();
+      int left = a, right = b;
+      while (left < b && s[left] == ' ') ++left;
+      while (right > left && pad(s[right - 1])) --right;
+      if (right - left < 2 || s[left] != '$' || s[left + 1] != '$') {
+        // A later standalone opener must not close an unmatched delimiter
+        // across an independent inline formula.
+        if (pending >= 0) {
+          for (int i = left; i < right; ++i)
+            if (s[i] == '$' && !escaped(i)) {
+              pending = -1;
+              break;
+            }
+        }
+        continue;
+      }
+      if (right == left + 2) {
+        if (pending >= 0) {
+          if (a > bodyStart) {
+            formulas.append({{pending, b}, {bodyStart, a - 1}, {}, true});
+            std::fill(literal.begin() + pending, literal.begin() + b, true);
+          }
+          pending = -1;
+        } else if (!literal[left]) {
+          pending = a;
+          bodyStart = b + 1;
+        }
+        continue;
+      }
+      pending = -1;
+      if (left - a > 3 || literal[left] || right - left < 5 ||
+          s[right - 1] != '$' || s[right - 2] != '$' || escaped(right - 2))
+        continue;
+      int start = left + 2, end = right - 2;
+      while (start < end && pad(s[start])) ++start;
+      while (end > start && pad(s[end - 1]) && !escaped(end - 1)) --end;
+      if (start == end || QStringView(s).mid(start, end - start).contains('$'))
+        continue;
+      formulas.append({{a, b}, {start, end}, {}, true, true});
+      std::fill(literal.begin() + a, literal.begin() + b, true);
+    }
     int open = -1;
     for (int i = 0; i < s.size(); ++i) {
       if (literal[i] || s[i] == '\n') {
         open = -1;
         continue;
       }
-      if (s[i] != '$' || escaped(i)) continue;
+      if (s[i] != '$') continue;
+      if (i + 1 < s.size() && s[i + 1] == '$') {
+        open = -1;
+        // Do not consume a later single-dollar expression after a stray pair.
+        int end = i + 2;
+        while (end < s.size() && s[end] != '\n' && !literal[end] &&
+               (s[end] != '$' || escaped(end)))
+          ++end;
+        if (end + 1 < s.size() && !literal[end] && s[end] == '$' &&
+            s[end + 1] == '$') {
+          if (literalPairs && !escaped(i)) literalPairs->append({i, end + 2});
+          i = end + 1;
+        }
+        while (i + 1 < s.size() && s[i + 1] == '$') ++i;
+        continue;
+      }
+      if (escaped(i)) continue;
       if (open >= 0 && i > open + 1 && !s[i - 1].isSpace() &&
           (i + 1 == s.size() || !s[i + 1].isDigit())) {
         formulas.append({{open, i + 1}, {open + 1, i}, {}, false});
@@ -325,6 +468,8 @@ class Builder : private ParsedSource {
   explicit Builder(const Input& input) : ParsedSource(input.source), in(input) {
     result.doc = std::make_unique<QTextDocument>();
     auto& doc = *result.doc;
+    auto* layout = doc.documentLayout();
+    layout->registerHandler(mathObject, new MathObject(layout));
     doc.setUndoRedoEnabled(false);
     doc.setDocumentMargin(0);
     doc.setDefaultFont(Pixels(in.style.fonts[0]));
@@ -358,16 +503,17 @@ class Builder : private ParsedSource {
   QString prefix;
   QList<QTextBlock> toc, heads;
   QStringList titles;
-  QHash<QString, QImage> images;
-  QHash<QString, double> baselines;
+  using MathKey = std::tuple<QString, bool, FormulaFont>;
+  QMap<MathKey, MathResult> equations;
   void Block(int level = 0, bool center = false) {
     QTextBlockFormat bf;
     bf.setHeadingLevel(level);
     bf.setAlignment(center ? Qt::AlignHCenter : in.style.alignment);
     bf.setBottomMargin(in.style.spacing);
     bf.setLeftMargin(quote * 18 + qMax(0, depth - 1) * 16);
-    bf.setTextIndent(in.style.indent);
-    bf.setLineHeight(in.style.leading, QTextBlockFormat::ProportionalHeight);
+    bf.setTextIndent(center ? 0 : in.style.indent);
+    bf.setLineHeight(center ? 100 : in.style.leading,
+                     QTextBlockFormat::ProportionalHeight);
     if (!first && pending_break && !in.width)
       bf.setPageBreakPolicy(QTextFormat::PageBreak_AlwaysBefore);
     pending_break = false;
@@ -483,7 +629,7 @@ class Builder : private ParsedSource {
     result.html += text.toHtmlEscaped();
   }
   void Picture(const QImage& image, const QString& alt, Selection r,
-               double factor, double baseline = 0) {
+               double factor, double baseline = 0, bool display = false) {
     int pos = cur.position();
     auto name = "markpad:" + QString::number(image.cacheKey());
     auto& doc = *result.doc;
@@ -493,15 +639,28 @@ class Builder : private ParsedSource {
     format.setToolTip(alt);
     factor = qMin(factor, doc.pageSize().width() / image.width());
     if (!in.width)
-      factor = qMin(factor, (doc.pageSize().height() - 12) / image.height());
+      factor = qMin(factor, (doc.pageSize().height() - (display ? 0 : 12)) /
+                                image.height());
     format.setWidth(image.width() * factor);
     format.setHeight(image.height() * factor);
-    if (baseline > 0) {
+    if (baseline > 0 && !display) {
+      auto font = doc.defaultFont();
+      const double below = (image.height() - baseline) * factor;
+      int descent = QFontMetrics(font).descent();
+      if (descent > 0 && descent < below) {
+        font.setPixelSize(qCeil(font.pixelSize() * below / descent));
+        while (font.pixelSize() < 4096 && QFontMetrics(font).descent() < below)
+          font.setPixelSize(font.pixelSize() + 1);
+      }
+      format.setFont(font);
       format.setVerticalAlignment(QTextCharFormat::AlignBaseline);
-      format.setBaselineOffset(-100. * (image.height() - baseline) * factor /
-                               qMax(1, doc.defaultFont().pixelSize()));
+      format.setProperty(mathAscent, baseline * factor);
     }
-    cur.insertImage(format);
+    if (baseline > 0) {
+      format.setObjectType(mathObject);
+      cur.insertText(QString(QChar::ObjectReplacementCharacter), format);
+    } else
+      cur.insertImage(format);
     result.spans.append(
         {r, {pos, cur.position()}, baseline ? "formula" : "image", false});
     if (in.export_html) {
@@ -509,31 +668,39 @@ class Builder : private ParsedSource {
       QBuffer buffer(&data);
       buffer.open(QIODevice::WriteOnly);
       image.save(&buffer, "PNG");
-      result.html += "<img alt=\"" + alt.toHtmlEscaped() +
-                     "\" src=\"data:image/png;base64," +
+      result.html += "<img alt=\"" + alt.toHtmlEscaped() + "\"";
+      if (baseline > 0) {
+        result.html +=
+            QString(" style=\"width:%1pt;height:%2pt;vertical-align:%3pt\"")
+                .arg(format.width())
+                .arg(format.height())
+                .arg(display ? 0 : (baseline - image.height()) * factor);
+      }
+      result.html += " src=\"data:image/png;base64," +
                      QString::fromLatin1(data.toBase64()) + "\">";
     }
   }
   void Equation(Formula& f, QTextCharFormat fmt) {
     auto body = s.mid(f.body.a, f.body.b - f.body.a);
-    if (!images.contains(body)) {
-      double base = 0;
-      auto image = Math(body, f.error, base);
-      if (!image.isNull()) {
-        images.insert(body, image);
-        baselines.insert(body, base);
-      }
-    }
+    MathKey key{body, f.display, in.style.formulaFont};
+    auto it = equations.constFind(key);
+    if (it == equations.cend())
+      it = equations.insert(key, Math(body, f.display, in.style.formulaFont));
     auto raw = s.mid(f.source.a, f.source.b - f.source.a);
-    if (!images.contains(body)) {
+    if (it->image.isNull()) {
+      f.error = it->Diagnostic(f.body.a);
+      if (it->offset >= 0) f.errorPosition = f.body.a + it->offset;
       ++result.fallback;
       fmt.setForeground(Qt::darkRed);
       fmt.setToolTip(f.error);
       result.warnings << f.error;
+      result.html += "<span style=\"white-space:pre-wrap\" title=\"" +
+                     f.error.toHtmlEscaped() + "\">";
       TextRun(raw, f.source, fmt, "formula");
+      result.html += "</span>";
     } else
-      Picture(images[body], raw, f.source, in.style.formulaSize / 32.,
-              baselines[body]);
+      Picture(it->image, raw, f.source, in.style.formulaSize / 32.,
+              it->baseline, f.display);
   }
   void Inline(Node* n, QTextCharFormat fmt) {
     auto range = Range(n);
@@ -655,6 +822,19 @@ class Builder : private ParsedSource {
       result.html += kind == "softbreak" ? "\n" : "<br>";
       return;
     }
+    if (kind == "thematic_break") {
+      auto it = std::lower_bound(
+          result.formulas.begin(), result.formulas.end(), r.a,
+          [](const Formula& f, int at) { return f.source.a < at; });
+      if (it != result.formulas.end() && it->source.a == r.a && it->display) {
+        result.elements.append({it->source, {}, "formula"});
+        Block(0, true);
+        result.html += "<div style=\"text-align:center\">";
+        Equation(*it, fmt);
+        result.html += "</div>";
+        return;
+      }
+    }
     result.elements.append({r, {}, kind});
     if (kind == "html_block" && Literal(n).trimmed() == "<!-- pagebreak -->" &&
         cmark_node_get_type(cmark_node_parent(n)) == CMARK_NODE_DOCUMENT) {
@@ -679,13 +859,7 @@ class Builder : private ParsedSource {
     }
     if (kind == "paragraph" || kind == "heading") {
       int level = kind == "heading" ? cmark_node_get_heading_level(n) : 0;
-      bool display = false;
-      for (auto& f : result.formulas)
-        if (f.display && f.source.a == r.a) {
-          display = true;
-          break;
-        }
-      Block(level, display);
+      Block(level);
       if (level) {
         heads.append(cur.block());
         fmt.setFont(Pixels(in.style.fonts[level]));
@@ -712,8 +886,8 @@ class Builder : private ParsedSource {
         int p = s.indexOf(raw, r.a);
         if (p >= r.a && p + raw.size() <= r.b) r = {p, p + int(raw.size())};
       }
-      fmt.setFont(Pixels(kind == "code_block" ? in.style.codeBlock
-                                               : in.style.code));
+      fmt.setFont(
+          Pixels(kind == "code_block" ? in.style.codeBlock : in.style.code));
       result.html += kind.endsWith("_block") ? "<pre><code>" : "<code>";
       TextRun(raw, r, fmt, kind);
       if (fenced && !raw.isEmpty()) result.spans.last().fenced = true;
@@ -777,6 +951,8 @@ class Builder : private ParsedSource {
 };
 }  // namespace
 
+#include "markdown.moc"
+
 Style::Style() {
   code = QFontDatabase::systemFont(QFontDatabase::FixedFont);
   code.setPointSize(11);
@@ -787,19 +963,67 @@ Style::Style() {
     fonts[i].setBold(i > 0);
   }
 }
-QImage Math(const QString& body, QString& error, double& baseline) {
+QList<Formula> FormulaRanges(const QString& source) {
+  return ParsedSource(source).Ranges();
+}
+QString MathResult::Diagnostic(int start) const {
+  if (offset < 0) return error;
+  return error + QCoreApplication::translate("Markdown", " at position %1")
+                     .arg(start + offset + 1);
+}
+MathResult Math(const QString& body, bool display, FormulaFont font) {
   auto bytes = body.toUtf8();
-  auto res = texrender::Render(bytes.toStdString(), texrender::Format::kPng);
+  texrender::Options options;
+  options.formula_style = display ? texrender::FormulaStyle::kBlock
+                                  : texrender::FormulaStyle::kLine;
+  using Font = texrender::FontStyle;
+  constexpr Font fonts[]{Font::kNormal, Font::kBold, Font::kItalic,
+                         Font::kBoldItalic};
+  options.font_style = fonts[int(font)];
+  auto res =
+      texrender::Render(bytes.toStdString(), texrender::Format::kPng, options);
+  MathResult result;
   if (auto* img = std::get_if<texrender::Image>(&res)) {
-    baseline = img->baseline;
-    return QImage::fromData(img->bytes.data(), img->bytes.size(), "PNG");
+    result.image =
+        QImage::fromData(img->bytes.data(), img->bytes.size(), "PNG");
+    result.width = img->width;
+    result.height = img->height;
+    result.baseline = img->baseline;
+    if (result.image.isNull())
+      result.error = QCoreApplication::translate(
+          "Markdown", "Cannot decode formula image.");
+    return result;
   }
   auto& err = std::get<texrender::Error>(res);
-  error = QString::fromStdString(err.message);
+  using Code = texrender::ErrorCode;
+  switch (err.code) {
+    case Code::kEmpty:
+      result.error = QCoreApplication::translate("Markdown", "Empty formula");
+      break;
+    case Code::kUnknownCommand:
+      result.error =
+          QCoreApplication::translate("Markdown", "Unknown TeX command");
+      break;
+    case Code::kSyntax:
+      result.error =
+          QCoreApplication::translate("Markdown", "Invalid formula syntax");
+      break;
+    case Code::kLimit:
+      result.error =
+          QCoreApplication::translate("Markdown", "Formula limit exceeded");
+      break;
+    case Code::kInvalidOption:
+      result.error =
+          QCoreApplication::translate("Markdown", "Invalid formula options");
+      break;
+    case Code::kEncoding:
+      result.error =
+          QCoreApplication::translate("Markdown", "Formula encoding failed");
+      break;
+  }
   if (err.position)
-    error += QCoreApplication::translate("Markdown", " at position %1")
-                 .arg(QString::fromUtf8(bytes.left(*err.position)).size() + 1);
-  return {};
+    result.offset = QString::fromUtf8(bytes.left(*err.position)).size();
+  return result;
 }
 Rendered Render(const Input& input) { return Builder(input).Run(); }
 QList<OutlineEntry> DocumentOutline(const QString& source) {
