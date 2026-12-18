@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QPageLayout>
 #include <QSet>
+#include <QTextBlock>
 #include <QTextDocument>
 #include <array>
 #include <memory>
@@ -17,6 +18,9 @@ struct Style {
   std::array<QFont, 7> fonts;
   QFont code;
   QFont codeBlock;
+  bool codeBorder = false, codeBackground = false;
+  QColor codeBorderColor{"#808080"};
+  int codePadding = 8;
   int formulaSize = 11;
   FormulaFont formulaFont = FormulaFont::Normal;
   int spacing = 6, leading = 115, indent = 0;
@@ -48,6 +52,10 @@ struct Formula {
 };
 struct Rendered {
   std::unique_ptr<QTextDocument> doc;
+  struct CodeBlock {
+    QTextBlock first, last;
+  };
+  QList<CodeBlock> codeBlocks;
   QList<Span> spans;
   QList<Formula> formulas;
   QList<Span> elements;

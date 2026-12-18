@@ -51,6 +51,77 @@ int main(int argc, char** argv) {
   QDir fixtures(argv[1]);
   qInfo() << qVersion() << app.platformName();
   {
+    Preferences saved, loaded;
+    saved.style.codeBorder = saved.style.codeBackground = true;
+    saved.style.codeBorderColor = QColor("#124578");
+    saved.style.codePadding = 13;
+    saved.Store();
+    loaded.Load();
+    Check(loaded.style.codeBorder && loaded.style.codeBackground &&
+              loaded.style.codeBorderColor == saved.style.codeBorderColor &&
+              loaded.style.codePadding == 13,
+          "persist code block appearance");
+    QSettings().clear();
+  }
+  for (bool paged : {false, true}) {
+    Surface view;
+    view.resize(800, 400);
+    view.paged = paged;
+    Input input{"```\nabc\ndef\n```\n\n`inline`\n\n    indented", {}, {}, {}};
+    input.width = paged ? 0 : 500;
+    view.Set(Render(input), {});
+    Check(view.model.codeBlocks.size() == 2, "block code only, including indented");
+    auto rect = [](const Rendered& model, QTextBlock block) {
+      return model.doc->documentLayout()->blockBoundingRect(block);
+    };
+    input.style.codePadding = 0;
+    auto plain = Render(input);
+    auto padded = rect(view.model, view.model.doc->begin());
+    auto original = rect(plain, plain.doc->begin());
+    Check(view.model.doc->begin().layout()->lineAt(0).x() == 8 &&
+              padded.top() == original.top() + 8 &&
+              padded.width() == original.width() - 16 &&
+              rect(view.model, view.model.codeBlocks.first().last).top() ==
+                  rect(plain, plain.codeBlocks.first().last).top() + 8,
+          "8 pt code padding without extra space between lines");
+    auto& style = view.prefs.style;
+    style.codeBorderColor = Qt::magenta;
+    for (bool dark : {false, true}) {
+      QPalette palette;
+      palette.setColor(QPalette::Base, dark ? Qt::black : Qt::white);
+      view.setPalette(palette);
+      for (bool border : {false, true}) {
+        for (bool background : {false, true}) {
+          style.codeBorder = border;
+          style.codeBackground = background;
+          const auto image = view.viewport()->grab().toImage();
+          auto center = view.Caret().center() + QPointF(100, 0);
+          auto pixel = (center * image.devicePixelRatio()).toPoint();
+          const int gray = background ? (dark ? 20 : 235) : 255;
+          Check(image.pixelColor(pixel) == QColor(gray, gray, gray),
+                "code fill follows palette and toggle");
+          if (background && dark) {
+            const auto caret = view.Caret();
+            auto text = image.copy(QRectF(caret.topLeft() * image.devicePixelRatio(),
+                                         QSizeF(36, caret.height()) *
+                                             image.devicePixelRatio()).toAlignedRect());
+            bool lightText = false;
+            for (int y = 0; y < text.height(); ++y)
+              for (int x = 0; x < text.width(); ++x)
+                lightText |= text.pixelColor(x, y).green() > 128;
+            Check(lightText, "light code text on inverted fill");
+          }
+          int edges = 0;
+          for (int y = 0; y < image.height(); ++y)
+            if (image.pixelColor(pixel.x(), y) == Qt::magenta &&
+                (!y || image.pixelColor(pixel.x(), y - 1) != Qt::magenta))
+              ++edges;
+          Check(edges == (border ? 4 : 0), "one colored border per block");
+        }
+      }
+    }
+  }
+  {
     Window window;
     const auto previous = app.applicationVersion();
     app.setApplicationVersion("9.8.7");

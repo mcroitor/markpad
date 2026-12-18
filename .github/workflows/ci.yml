@@ -44,6 +44,7 @@ jobs:
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-qt6-base
             mingw-w64-ucrt-x86_64-qt6-svg
+            ${{ matrix.config == 'Release' && 'mingw-w64-ucrt-x86_64-qt6-static mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-nsis' || '' }}
 
       - name: Use UCRT64 tools in PowerShell
         if: runner.os == 'Windows'
@@ -84,6 +85,23 @@ jobs:
         if: matrix.config == 'Release' && runner.os == 'Windows'
         run: cpack --config build/win-Release/CPackConfig.cmake -B dist
 
+      - name: Build and test Windows installer with static Qt
+        if: matrix.config == 'Release' && runner.os == 'Windows'
+        run: |
+          cmake -S . -B build/win-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DMARKPAD_STATIC=ON "-DCMAKE_PREFIX_PATH=C:/msys64/ucrt64/qt6-static;$PWD/.work/win"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build/win-static -j 3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build/win-static --no-tests=error --output-on-failure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $imports = objdump -p build/win-static/markpad.exe | Select-String 'DLL Name:'
+          if (!($imports -match 'libTeXRender\.dll') -or ($imports -match 'Qt6.*\.dll')) {
+            throw 'Expected dynamic TeXRender and static Qt'
+          }
+          cpack --config build/win-static/CPackConfig.cmake -G NSIS -B dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Item dist/*-static.exe | Rename-Item -NewName { $_.Name -replace '-static\.exe$', '-setup.exe' }
+
       - name: Package Ubuntu
         if: matrix.config == 'Release' && runner.os == 'Linux'
         run: cpack --config build/linux-Release/CPackConfig.cmake -B dist
@@ -94,6 +112,7 @@ jobs:
           name: markpad-${{ matrix.os }}
           path: |
             dist/*.zip
+            dist/*-setup.exe
             dist/*.deb
           if-no-files-found: error
 
@@ -139,7 +158,7 @@ jobs:
           cd dist
           version=$(basename markpad-*-windows-x64.zip -windows-x64.zip)
           version=${version#markpad-}
-          files=("markpad-$version-windows-x64.zip" "markpad-$version-ubuntu-26.04-amd64.deb")
+          files=("markpad-$version-windows-x64.zip" "markpad-$version-windows-x64-setup.exe" "markpad-$version-ubuntu-26.04-amd64.deb")
           sha256sum "${files[@]}" > SHA256SUMS
           gh release create "v$version" "${files[@]}" SHA256SUMS \
             --target "$MERGE_SHA" --title "Markpad $version" --generate-notes

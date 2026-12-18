@@ -1,5 +1,6 @@
 #include <QApplication>
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -67,6 +68,11 @@ void Preferences::Load() {
         s.value("font" + QString::number(i), style.fonts[i]).value<QFont>();
   style.code = s.value("code", style.code).value<QFont>();
   style.codeBlock = s.value("codeBlock", style.code).value<QFont>();
+  style.codeBorder = s.value("codeBorder", false).toBool();
+  style.codeBackground = s.value("codeBackground", false).toBool();
+  style.codePadding = qBound(0, s.value("codePadding", 8).toInt(), 48);
+  const QColor border(s.value("codeBorderColor").toString());
+  if (border.isValid()) style.codeBorderColor = border;
   style.formulaSize = qBound(
       6, s.value("formulaSize", style.fonts[0].pointSize()).toInt(), 120);
   style.formulaFont = FormulaFont(qMax(
@@ -133,6 +139,10 @@ void Preferences::Store() const {
     s.setValue("font" + QString::number(i), style.fonts[i]);
   s.setValue("code", style.code);
   s.setValue("codeBlock", style.codeBlock);
+  s.setValue("codeBorder", style.codeBorder);
+  s.setValue("codeBackground", style.codeBackground);
+  s.setValue("codePadding", style.codePadding);
+  s.setValue("codeBorderColor", style.codeBorderColor.name());
   s.setValue("formulaSize", style.formulaSize);
   s.setValue("formulaFontStyle", formulaFonts.at(int(style.formulaFont)));
   s.setValue("numbers", style.numbers);
@@ -186,6 +196,7 @@ void Window::Settings() {
     box->setChecked(value);
     layout->addRow(box);
     connect(box, &QCheckBox::toggled, &dlg, [&value](bool v) { value = v; });
+    return box;
   };
   auto choice = [](QFormLayout* form, QString title, QStringList values,
                    int index) {
@@ -227,6 +238,30 @@ void Window::Settings() {
   toggle(editor, tr("Word wrap"), next.wrap);
   font(formatted, tr("Body"), next.style.fonts[0]);
   font(formatted, tr("Code block"), next.style.codeBlock);
+  auto* codePadding = number(next.style.codePadding, 0, 48);
+  codePadding->setSuffix(tr(" pt"));
+  formatted->addRow(tr("Code block padding"), codePadding);
+  auto* border = toggle(formatted, tr("Code block border"), next.style.codeBorder);
+  auto* color = new QPushButton;
+  color->setEnabled(next.style.codeBorder);
+  connect(border, &QCheckBox::toggled, color, &QWidget::setEnabled);
+  formatted->addRow(tr("Border color"), color);
+  auto updateColor = [&] {
+    QPixmap sample(20, 16);
+    sample.fill(next.style.codeBorderColor);
+    color->setIcon(QIcon(sample));
+    color->setText(next.style.codeBorderColor.name());
+  };
+  updateColor();
+  connect(color, &QPushButton::clicked, &dlg, [&] {
+    auto chosen = QColorDialog::getColor(next.style.codeBorderColor, &dlg,
+                                        tr("Code block border color"));
+    if (chosen.isValid()) {
+      next.style.codeBorderColor = chosen;
+      updateColor();
+    }
+  });
+  toggle(formatted, tr("Gray code block background"), next.style.codeBackground);
   auto* formulaSize = fontSize(next.style.formulaSize);
   formatted->addRow(tr("Formula size"), formulaSize);
   auto* formulaFont = new QComboBox;
@@ -326,6 +361,7 @@ void Window::Settings() {
     next.theme = theme->currentIndex();
     next.interval = interval->value();
     auto& st = next.style;
+    st.codePadding = codePadding->value();
     st.formulaSize = formulaSize->value();
     st.formulaFont = FormulaFont(formulaFont->currentIndex());
     st.leading = leading->value();

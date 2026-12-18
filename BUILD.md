@@ -41,7 +41,7 @@ UCRT64 должен быть раньше других Qt (включая MiKTeX
 
 ### Windows x64 · Статическая сборка
 
-Установите в MSYS2 UCRT64 пакеты `mingw-w64-ucrt-x86_64-qt6-static` и `mingw-w64-ucrt-x86_64-pkgconf`. После подготовки исходников зависимостей выполните в PowerShell из корня проекта:
+Установите в MSYS2 UCRT64 пакеты `mingw-w64-ucrt-x86_64-qt6-static` и `mingw-w64-ucrt-x86_64-pkgconf`, для установщика — `mingw-w64-ucrt-x86_64-nsis`. После подготовки исходников зависимостей выполните в PowerShell из корня проекта:
 
 ```powershell
 $env:Path = "C:\msys64\ucrt64\bin;$env:Path"
@@ -50,9 +50,10 @@ cmake -S . -B build/win-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DMARKPAD_STA
 cmake --build build/win-static -j 4
 ctest --test-dir build/win-static --no-tests=error --output-on-failure
 cpack --config build/win-static/CPackConfig.cmake -B build/packages-win
+cpack --config build/win-static/CPackConfig.cmake -G NSIS -B build/packages-win
 ```
 
-Используйте отдельный каталог сборки: CMake запоминает пути к Qt и зависимостям. Для запуска достаточно `build/win-static/markpad.exe`. Архив `build/packages-win/markpad-<версия>-windows-x64-static.zip` также содержит лицензии. Проверить импортируемые системные библиотеки можно командой `objdump -p build/win-static/markpad.exe | Select-String 'DLL Name'`.
+Используйте отдельный каталог сборки: CMake запоминает пути к Qt и зависимостям. В Windows обе сборки требуют `libTeXRender.dll` рядом с `markpad.exe`. При переходе со старой сборки повторите `python tools/deps.py texrender`. Для обновления закройте приложение и замените DLL на совместимую по ABI версию для UCRT64. В статической сборке Qt встроена в EXE. Проверить импорты можно командой `objdump -p build/win-static/markpad.exe | Select-String 'DLL Name'`.
 
 ### Ubuntu 26.04 · WSL 2 с WSLg
 
@@ -92,8 +93,8 @@ ctest --test-dir build/linux-Release --no-tests=error --output-on-failure
 - cmark-gfm 0.29.0.gfm.13 `587a12bb54d95ac37241377e6ddc93ea0e45439b` — BSD и уведомления компонентов в `.work/cmark/COPYING`.
 - Python/PyMuPDF, NumPy и Pillow нужны только для измерений.
 
-Версию приложения (сейчас `1.0.1`) задаёт `project` в `CMakeLists.txt`. Перед
+Версию приложения (сейчас `1.0.2`) задаёт `project` в `CMakeLists.txt`. Перед
 следующим выпуском увеличьте её явно: номер запуска CI не влияет на версию.
 После слияния PR в `main` GitHub Actions использует тег `v<версия>` и пакеты
-ZIP для Windows x64, DEB для Ubuntu 26.04 amd64 и `SHA256SUMS`. Распакуйте ZIP
+ZIP и установщик `-setup.exe` со статической Qt для Windows x64, DEB для Ubuntu 26.04 amd64 и `SHA256SUMS`. Распакуйте ZIP
 целиком или выполните `sudo apt install ./markpad-<версия>-ubuntu-26.04-amd64.deb`.

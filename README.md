@@ -26,11 +26,13 @@ Hotkey `Alt+2`.Work with formatted text without page boundaries.
 
 Hotkey `Alt+3`.Check how text and illustrations will appear on paper and insert page breaks.
 
+In **Edit → Settings → WYSIWYG**, adjust code block padding (default 8 pt, range 0–48 pt) for both views, PDF and print. You can also enable a border, choose its color and toggle a gray background. The border and background appear only on screen. The gray fill inverts in dark themes.
+
 ## Installation
 
 Choose a package on the [releases page](https://github.com/mcroitor/markpad/releases).
 
-- **Windows x64:** extract the ZIP entirely and run `markpad.exe`.
+- **Windows x64:** run the `-setup.exe` installer or extract the ZIP entirely and run `markpad.exe`. Keep `libTeXRender.dll` next to the executable.
 - **Ubuntu 26.04 amd64:** open a terminal in the folder with the downloaded package and run `sudo apt install ./markpad-*-ubuntu-26.04-amd64.deb`. Start the editor with the command `markpad`.
 
 ## For Developers
