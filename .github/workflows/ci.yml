@@ -45,6 +45,7 @@ jobs:
             mingw-w64-ucrt-x86_64-qt6-base
             mingw-w64-ucrt-x86_64-qt6-svg
             ${{ matrix.config == 'Release' && 'mingw-w64-ucrt-x86_64-qt6-static mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-nsis' || '' }}
+            ${{ matrix.config == 'Release' && 'mingw-w64-ucrt-x86_64-libwebp mingw-w64-ucrt-x86_64-libtiff' || '' }}
 
       - name: Use UCRT64 tools in PowerShell
         if: runner.os == 'Windows'

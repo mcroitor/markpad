@@ -41,7 +41,13 @@ UCRT64 должен быть раньше других Qt (включая MiKTeX
 
 ### Windows x64 · Статическая сборка
 
-Установите в MSYS2 UCRT64 пакеты `mingw-w64-ucrt-x86_64-qt6-static` и `mingw-w64-ucrt-x86_64-pkgconf`, для установщика — `mingw-w64-ucrt-x86_64-nsis`. После подготовки исходников зависимостей выполните в PowerShell из корня проекта:
+Для статической Qt установите в терминале MSYS2 UCRT64 зависимости `Qt6Gui` и инструменты сборки. Пакет `nsis` нужен для установщика.
+
+```sh
+pacman -S --needed mingw-w64-ucrt-x86_64-{qt6-static,pkgconf,libwebp,libtiff,nsis}
+```
+
+После подготовки исходников зависимостей выполните в PowerShell из корня проекта:
 
 ```powershell
 $env:Path = "C:\msys64\ucrt64\bin;$env:Path"
