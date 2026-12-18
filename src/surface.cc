@@ -112,10 +112,44 @@ void Surface::paintEvent(QPaintEvent*) {
     ctx.palette.setColor(QPalette::Text, Qt::black);
     ctx.clip = content.intersected(
         p.transform().inverted().mapRect(QRectF(viewport()->rect())));
+    const auto& style = prefs.style;
+    // Some platforms ignore an explicit Qt color scheme override.
+    const bool dark = style.codeBackground &&
+                      (prefs.theme == 2 || (prefs.theme == 0 &&
+                       palette().color(QPalette::Base).lightness() < 128));
+    if (style.codeBackground || style.codeBorder) {
+      const int gray = dark ? 255 - 235 : 235;
+      const int pad = style.codePadding;
+      for (const auto& code : model.codeBlocks) {
+        // Qt subtracts margins from block width but places the inset on the line.
+        auto box = layout->blockBoundingRect(code.first)
+                       .united(layout->blockBoundingRect(code.last))
+                       .translated(code.first.blockFormat().leftMargin(), 0)
+                       .adjusted(-pad, -pad, pad, pad)
+                       .intersected(content);
+        if (!box.intersects(ctx.clip)) continue;
+        if (style.codeBackground) p.fillRect(box, QColor(gray, gray, gray));
+        const int end = code.last.position() + code.last.length() - 1;
+        if (dark && end > code.first.position()) {
+          QAbstractTextDocumentLayout::Selection ink;
+          ink.cursor = QTextCursor(code.first);
+          ink.cursor.setPosition(end, QTextCursor::KeepAnchor);
+          ink.format.setForeground(Qt::white);
+          ctx.selections.append(ink);
+        }
+        if (style.codeBorder) {
+          p.save();
+          p.setPen(style.codeBorderColor);
+          p.drawRect(box.adjusted(.5, .5, -.5, -.5));
+          p.restore();
+        }
+      }
+    }
     if (cursor.hasSelection()) {
       QAbstractTextDocumentLayout::Selection sel;
       sel.cursor = cursor;
       sel.format.setBackground(QColor("#a7cdf9"));
+      if (dark) sel.format.setForeground(Qt::black);
       ctx.selections.append(sel);
     } else if (hasFocus())
       ctx.cursorPosition = cursor.position();

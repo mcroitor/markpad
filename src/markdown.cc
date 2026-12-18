@@ -545,6 +545,32 @@ class Builder : private ParsedSource {
   }
   void Finalize() {
     auto& doc = *result.doc;
+    // Qt collapses adjacent paragraph margins and ignores the two outer ones.
+    const int pad = in.style.codePadding;
+    if (pad && !result.codeBlocks.isEmpty()) {
+      auto* frame = doc.rootFrame();
+      auto margins = frame->frameFormat();
+      for (const auto& code : result.codeBlocks) {
+        auto previous = code.first.previous();
+        if (!previous.isValid()) {
+          margins.setTopMargin(pad);
+        } else {
+          QTextCursor start(code.first);
+          auto format = start.blockFormat();
+          format.setTopMargin(previous.blockFormat().bottomMargin() + pad);
+          start.setBlockFormat(format);
+        }
+        if (!code.last.next().isValid()) {
+          margins.setBottomMargin(pad);
+        } else {
+          QTextCursor end(code.last);
+          auto format = end.blockFormat();
+          format.setBottomMargin(format.bottomMargin() + pad);
+          end.setBlockFormat(format);
+        }
+      }
+      frame->setFrameFormat(margins);
+    }
     doc.setLayoutEnabled(true);
     auto* layout = doc.documentLayout();
     if (!in.width) {
@@ -889,7 +915,16 @@ class Builder : private ParsedSource {
       fmt.setFont(
           Pixels(kind == "code_block" ? in.style.codeBlock : in.style.code));
       result.html += kind.endsWith("_block") ? "<pre><code>" : "<code>";
+      const auto firstLine = cur.block();
+      if (kind == "code_block" && in.style.codePadding) {
+        auto format = cur.blockFormat();
+        format.setLeftMargin(format.leftMargin() + in.style.codePadding);
+        format.setRightMargin(in.style.codePadding);
+        cur.setBlockFormat(format);
+      }
       TextRun(raw, r, fmt, kind);
+      if (kind == "code_block")
+        result.codeBlocks.append({firstLine, cur.block()});
       if (fenced && !raw.isEmpty()) result.spans.last().fenced = true;
       result.html += kind.endsWith("_block") ? "</code></pre>" : "</code>";
       return;
