@@ -8,8 +8,9 @@ os_name = "win" if sys.platform == "win32" else "linux"
 pins = {
     "cmark": ("587a12bb54d95ac37241377e6ddc93ea0e45439b",
               ["-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DCMARK_TESTS=OFF", "-DCMARK_SHARED=OFF"]),
-    "texrender": ("3f6f9b1cbd08e626db1f5d70248d2e39b9545e70",
-                  ["-UTEXRENDER_VERSION", "-DBUILD_TESTING=OFF",
+    # Tag 1.0.6 still defaults to package version 1.0.5 upstream.
+    "texrender": ("6db838b8ddc121c40bdf4f2de6ada83a2c324f26",
+                  ["-DTEXRENDER_VERSION=1.0.6", "-DBUILD_TESTING=OFF",
                    *(["-DBUILD_SHARED_LIBS=ON", "-DCMAKE_SHARED_LINKER_FLAGS=-static"]
                      if os_name == "win" else ["-DBUILD_SHARED_LIBS=OFF"])]),
 }

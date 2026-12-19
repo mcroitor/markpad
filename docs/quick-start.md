@@ -1,6 +1,9 @@
 # Quick start
 
-Open a Markdown file with **Ctrl+O**. Switch views while editing the same document:
+Open a Markdown file with **Ctrl+O**. **File → Recent…** lists the last five
+files you opened or saved, most recent first.
+
+Switch views while editing the same document:
 
 - **Alt+1** — edit Markdown source. Press **F9** to navigate headings, tables, images and links.
 - **Alt+2** — edit formatted text in a continuous view.

@@ -124,6 +124,9 @@ class Window : public QMainWindow {
   void Activate(int pos);
   void Table(QString cmd);
   void File(bool create, QString file = {});
+  QMenu* recent;
+  static constexpr int recentLimit = 5;
+  void UpdateRecent(QString path = {});
   bool Save(bool as);
   bool Abandon();
   void Recovery();
