@@ -13,6 +13,7 @@
 #include <QInputMethodEvent>
 #include <QKeySequenceEdit>
 #include <QLabel>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPushButton>
@@ -22,6 +23,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
+#include <QTextBrowser>
 #include <QToolBar>
 #include <QToolButton>
 #include <QToolTip>
@@ -50,6 +52,52 @@ int main(int argc, char** argv) {
   QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
   QDir fixtures(argv[1]);
   qInfo() << qVersion() << app.platformName();
+  {
+    Window window;
+    auto* recent = window.findChild<QMenu*>("recent");
+    Check(recent && !recent->isEnabled(), "empty recent menu");
+    for (int i = 0; i < 6; ++i) {
+      auto path = dir.filePath(QString("a&b%1.md").arg(i));
+      Check(AtomicWrite(path, QByteArray::number(i)).isEmpty(), "write recent file");
+      window.Start(path);
+    }
+    auto items = recent->actions();
+    Check(recent->isEnabled() && items.size() == 5 &&
+              items.first()->data() == dir.filePath("a&b5.md") &&
+              items.last()->data() == dir.filePath("a&b1.md"),
+          "five latest files in reverse order");
+    items.last()->trigger();
+    auto* source = window.findChild<QPlainTextEdit*>("source");
+    Check(source->toPlainText() == "1" &&
+              items.first()->data() == dir.filePath("a&b1.md") &&
+              items.last()->data() == dir.filePath("a&b2.md"),
+          "recent reopens and moves an existing entry to the top");
+    source->insertPlainText("edited");
+    const auto draft = source->toPlainText();
+    QTimer::singleShot(0, &window, [&] {
+      auto* box = qobject_cast<QMessageBox*>(app.activeModalWidget());
+      Check(box != nullptr, "recent prompts for unsaved changes");
+      box->button(QMessageBox::Cancel)->click();
+    });
+    items.last()->trigger();
+    window.findChild<QAction*>("guide")->trigger();
+    auto* guide = window.findChild<QTextBrowser*>();
+    Check(guide && guide->isWindow() && guide->isVisible() && guide->isReadOnly() &&
+              guide->toPlainText().startsWith("Quick start") &&
+              guide->toPlainText().contains("Save and export") &&
+              guide->document()->resource(QTextDocument::ImageResource,
+                                          QUrl("formula-styles.png")).isValid(),
+          "separate Quick Guide renders Markdown and its illustration");
+    guide->close();
+    Check(source->toPlainText() == draft, "cancel and guide preserve edits");
+  }
+  {
+    Window window;
+    auto* recent = window.findChild<QMenu*>("recent");
+    Check(recent->actions().first()->data() == dir.filePath("a&b1.md"),
+          "recent order persists after cancellation and opening guide");
+    QSettings().clear();
+  }
   {
     Preferences saved, loaded;
     saved.style.codeBorder = saved.style.codeBackground = true;

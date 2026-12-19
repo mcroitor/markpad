@@ -18,6 +18,7 @@
 #include <QStyleHints>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
+#include <QTextBrowser>
 #include <QTextTable>
 #include <QToolBar>
 #include <QToolButton>
@@ -243,6 +244,16 @@ void Window::Setup() {
   Add(
       file, "open", tr("Open"), QKeySequence::Open, [this] { File(false); },
       true);
+  recent = file->addMenu(tr("Recent…"));
+  recent->setObjectName("recent");
+  for (int i = 0; i < recentLimit; ++i) {
+    auto* item = recent->addAction(QString());
+    connect(item, &QAction::triggered, this, [this, item] {
+      Flush();
+      File(false, item->data().toString());
+    });
+  }
+  UpdateRecent();
   Add(
       file, "save", tr("Save"), QKeySequence::Save, [this] { Save(false); },
       true);
@@ -378,19 +389,15 @@ void Window::Setup() {
   modeBar->insertWidget(modeBar->actions().first(), spacer);
   auto* help = menuBar()->addMenu(tr("&Help"));
   Add(help, "guide", tr("Quick Guide"), QKeySequence::HelpContents, [this] {
-    QMessageBox::information(
-        this, tr("Quick Guide"),
-        tr("Use View → Switch Mode to edit the same source in all three views. "
-           "In Markdown, View → Document Tree shows the outline on the right. "
-           "Choose a heading, table, image or link to jump to its end. "
-           "Format text, lists, links, images and GFM tables from Format. Use "
-           "$E=mc^2$ for inline math. Use $$E=mc^2$$ on its own line or "
-           "separate $$ lines for a centered block. Settings → WYSIWYG → "
-           "Formula font style applies to all formulas. "
-           "Double-click a formula to edit its LaTeX source. Close to apply, "
-           "or press Esc to cancel. Use Format → Page Break to "
-           "start a new page. Raw HTML stays literal. See Settings → Shortcuts "
-           "for current keys."));
+    auto* guide = new QTextBrowser(this);
+    guide->setWindowFlag(Qt::Window);
+    guide->setAttribute(Qt::WA_DeleteOnClose);
+    guide->setWindowTitle(tr("Quick Guide"));
+    guide->resize(900, 680);
+    guide->document()->setDocumentMargin(20);
+    guide->setSource(QUrl("qrc:/docs/quick-start.md"),
+                     QTextDocument::MarkdownResource);
+    guide->show();
   });
   Add(help, "about", tr("About"), {}, [this] {
     QMessageBox::about(this, tr("About Markpad"),

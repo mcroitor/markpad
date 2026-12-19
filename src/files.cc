@@ -1,9 +1,11 @@
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDir>
 #include <QFileDialog>
 #include <QFutureWatcher>
 #include <QInputDialog>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPdfWriter>
@@ -110,6 +112,25 @@ void Window::closeEvent(QCloseEvent* e) {
   Remember();
   e->accept();
 }
+void Window::UpdateRecent(QString path) {
+  auto paths = store.value("recentFiles").toStringList();
+  if (!path.isEmpty()) {
+    paths.removeIf([&](const QString& old) { return SameFile(old, path); });
+    paths.prepend(path);
+    paths = paths.mid(0, recentLimit);
+    store.setValue("recentFiles", paths);
+    store.setValue("folder", QFileInfo(path).absolutePath());
+  }
+  recent->setEnabled(!paths.isEmpty());
+  const auto items = recent->actions();
+  for (int i = 0; i < items.size(); ++i) {
+    auto* item = items[i];
+    item->setVisible(i < paths.size());
+    if (i >= paths.size()) continue;
+    item->setData(paths[i]);
+    item->setText(QDir::toNativeSeparators(paths[i]).replace("&", "&&"));
+  }
+}
 void Window::File(bool create, QString file) {
   if (!create && file.isEmpty()) {
     file = QFileDialog::getOpenFileName(
@@ -138,7 +159,7 @@ void Window::File(bool create, QString file) {
   session = std::move(fresh);
   allowed.clear();
   counted = ~quint64(0);
-  if (!create) store.setValue("folder", QFileInfo(file).absolutePath());
+  if (!create) UpdateRecent(session.path);
   Show();
 }
 bool Window::Save(bool as) {
@@ -176,7 +197,7 @@ bool Window::Save(bool as) {
     Error(err);
     return false;
   }
-  store.setValue("folder", QFileInfo(path).absolutePath());
+  UpdateRecent(session.path);
   Remember();
   Show(false);
   return true;
