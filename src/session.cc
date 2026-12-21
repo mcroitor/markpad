@@ -58,6 +58,37 @@ QString AtomicWrite(const QString& path, const QByteArray& bytes) {
     return file.errorString();
   return {};
 }
+QList<Selection> FindMatches(const QString& body, const QString& query,
+                             Qt::CaseSensitivity sensitivity) {
+  QList<Selection> result;
+  if (query.isEmpty() || !query.isValidUtf16()) return result;
+  qsizetype from = 0;
+  while (true) {
+    auto at = body.indexOf(query, from, sensitivity);
+    if (at < 0) break;
+    from = at + query.size();
+    result.append(Selection{int(at), int(from)});
+  }
+  return result;
+}
+
+// Matches are ordered, disjoint ranges from FindMatches on this same snapshot.
+Replacement ReplaceMatches(const QString& body, const QList<Selection>& matches,
+                           const QString& replacement) {
+  Replacement result;
+  if (matches.isEmpty()) return result;
+  result.range = {matches.first().a, matches.last().b};
+  int from = result.range.a;
+  const QStringView source(body);
+  for (auto match : matches) {
+    result.text += source.mid(from, match.a - from);
+    result.text += replacement;
+    if (source.mid(match.a, match.b - match.a) != replacement) ++result.count;
+    from = match.b;
+  }
+  return result;
+}
+
 Text Text::Parse(QString raw) {
   Text t;
   static const QRegularExpression newline("\\r\\n|\\r|\\n");

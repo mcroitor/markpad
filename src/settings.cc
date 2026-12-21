@@ -29,6 +29,8 @@ bool EditorShortcut(const QKeySequence& key) {
     return true;
   const auto chord = key[0];
   switch (chord.key()) {
+    case Qt::Key_Escape:
+      return chord.keyboardModifiers() == Qt::NoModifier;
     case Qt::Key_Left:
     case Qt::Key_Right:
     case Qt::Key_Up:

@@ -86,6 +86,7 @@ void Window::Recover() {
     prompt.exec();
     if (prompt.clickedButton() == restore) {
       session = std::move(restored);
+      ResetFind();
       Show();
       return;
     }
@@ -157,6 +158,7 @@ void Window::File(bool create, QString file) {
   session.DiscardBackup();
   Remember();
   session = std::move(fresh);
+  ResetFind();
   allowed.clear();
   counted = ~quint64(0);
   if (!create) UpdateRecent(session.path);

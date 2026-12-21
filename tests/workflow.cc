@@ -13,6 +13,7 @@
 #include <QInputMethodEvent>
 #include <QKeySequenceEdit>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
@@ -52,6 +53,95 @@ int main(int argc, char** argv) {
   QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
   QDir fixtures(argv[1]);
   qInfo() << qVersion() << app.platformName();
+  {
+    Window w;
+    w.show();
+    w.activateWindow();
+    app.processEvents();
+    auto* source = w.findChild<QPlainTextEdit*>("source");
+    auto* query = w.findChild<QLineEdit*>("findText");
+    auto* replacement = w.findChild<QLineEdit*>("replaceText");
+    auto* count = w.findChild<QLabel*>("matchCount");
+    auto action = [&](QString name) { w.findChild<QAction*>(name)->trigger(); };
+    const QString original = "Кот 🐈 кот [кот](кот.md)";
+    source->insertPlainText(original);
+    source->moveCursor(QTextCursor::Start);
+    QTest::keyClick(source, Qt::Key_F, Qt::ControlModifier);
+    query->setText("кот");
+    Check(query->isVisible() && count->text() == "1/4" &&
+              source->textCursor().selectedText() == "Кот",
+          "find includes hidden URL");
+    QTest::keyClick(query, Qt::Key_Return, Qt::ShiftModifier);
+    Check(count->text() == "4/4", "previous wraps to last");
+    QTest::keyClick(query, Qt::Key_Return);
+    Check(count->text() == "1/4", "next wraps to first");
+    w.findChild<QCheckBox*>("matchCase")->click();
+    Check(count->text() == "1/3", "match case updates results");
+    QTest::keyClick(query, Qt::Key_Escape);
+    Check(!query->isVisible(), "escape closes find");
+    QTest::keyClick(source, Qt::Key_F3);
+    Check(source->textCursor().selectionStart() == original.indexOf("[") + 1,
+          "F3 repeats closed search");
+    QTest::keyClick(source, Qt::Key_H, Qt::ControlModifier);
+    Check(replacement->isVisible() && query->text() == "кот",
+          "replace uses selected source");
+    QTest::keyClicks(replacement, "tmp");
+    QTest::keyClick(replacement, Qt::Key_Z, Qt::ControlModifier);
+    Check(replacement->text().isEmpty() && source->toPlainText() == original,
+          "undo in replacement field leaves document intact");
+    source->moveCursor(QTextCursor::Start);
+    source->insertPlainText("!");
+    auto* one = w.findChild<QPushButton*>("replaceOne");
+    one->click();
+    Check(source->toPlainText() == "!" + original &&
+              source->textCursor().selectedText() == "кот",
+          "stale match requires reselection");
+    one->click();
+    Check(source->toPlainText() == "!Кот 🐈  [кот](кот.md)",
+          "empty replacement deletes one match");
+    replacement->setText("котик");
+    w.findChild<QPushButton*>("replaceAll")->click();
+    Check(source->toPlainText() == "!Кот 🐈  [котик](котик.md)",
+          "replace all processes a single snapshot");
+    action("mode1");
+    action("undo");
+    action("mode0");
+    Check(source->toPlainText() == "!Кот 🐈  [кот](кот.md)" && !query->isVisible(),
+          "undo replace all across modes");
+    action("replace");
+    query->setText("кот");
+    replacement->setText("кот");
+    w.findChild<QPushButton*>("replaceAll")->click();
+    Check(w.findChild<QAction*>("redo")->isEnabled(),
+          "identical replacement preserves redo");
+    action("redo");
+    Check(source->toPlainText() == "!Кот 🐈  [котик](котик.md)",
+          "redo replace all");
+    auto answer = [&](QMessageBox::StandardButton button) {
+      QTimer::singleShot(0, &w, [&, button] {
+        auto* box = qobject_cast<QMessageBox*>(app.activeModalWidget());
+        Check(box && box->button(button), "expected confirmation");
+        box->button(button)->click();
+      });
+    };
+    action("mode2");
+    answer(QMessageBox::No);
+    action("find");
+    Check(!source->isVisible() && !query->isVisible(),
+          "decline source search without changing mode");
+    answer(QMessageBox::Yes);
+    action("replace");
+    Check(source->isVisible() && replacement->isVisible(),
+          "accept source search from page view");
+    query->setText("absent");
+    Check(count->text() == "0/0" && !one->isEnabled(),
+          "disable replacement without matches");
+    answer(QMessageBox::Discard);
+    action("new");
+    Check(!query->isVisible() && query->text().isEmpty() &&
+              replacement->text().isEmpty(),
+          "new document clears search and replacement");
+  }
   {
     Window window;
     auto* recent = window.findChild<QMenu*>("recent");

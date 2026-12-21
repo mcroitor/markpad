@@ -9,6 +9,19 @@ Switch views while editing the same document:
 - **Alt+2** — edit formatted text in a continuous view.
 - **Alt+3** — check page breaks and margins before printing.
 
+## Find and replace
+
+Press **Ctrl+F** to find text or **Ctrl+H** to replace it. From a formatted
+view, confirm the switch to Markdown. Search includes unsaved edits and markup:
+`[cat](cat.md)` contains two matches for `cat`. Select **Match case** to
+distinguish `cat` from `Cat`. Queries and replacements are literal, single lines.
+
+Use **Enter** or **Shift+Enter** in the search field to move forward or back.
+**Esc** closes the panel. **F3** and **Shift+F3** repeat the search.
+Leave the replacement field empty to delete matches. **Replace All** changes
+the entire document. Return focus to the editor and press **Ctrl+Z** once
+to undo the whole operation.
+
 ## Fonts and zoom
 
 Open **Edit → Settings → WYSIWYG** to choose the body and heading fonts.
