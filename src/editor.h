@@ -18,6 +18,9 @@ bool PaintPages(QPagedPaintDevice& device, QTextDocument& doc,
                 const std::function<bool(int)>& cancelled = {});
 class QToolBar;
 class QMenu;
+class QLineEdit;
+class QCheckBox;
+class QPushButton;
 class QTreeWidget;
 
 struct Preferences {
@@ -107,6 +110,20 @@ class Window : public QMainWindow {
   QMap<QString, QKeySequence> defaults;
   Input Snapshot(bool paged = true) const;
   void Setup();
+  QWidget *find_bar, *replace_row;
+  QLineEdit *query, *replacement;
+  QCheckBox* match_case;
+  QLabel* match_count;
+  QPushButton *previous_match, *next_match, *replace_one, *replace_all;
+  QList<Selection> matches;
+  quint64 match_revision = ~quint64(0);
+  int current_match = -1, search_start = 0;
+  void SetupFind(QMenu* menu);
+  void OpenFind(bool replace);
+  void ResetFind();
+  void UpdateMatches();
+  void Navigate(int direction);
+  void Replace(bool all);
   QAction* Add(QMenu*, QString id, QString title, QKeySequence key,
                std::function<void()> fn, bool toolbar = false);
   void Settings();

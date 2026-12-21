@@ -10,6 +10,17 @@ struct Selection {
   int end() const { return qMax(a, b); }
 };
 
+struct Replacement {
+  Selection range;
+  QString text;
+  int count = 0;
+};
+
+QList<Selection> FindMatches(const QString& body, const QString& query,
+                             Qt::CaseSensitivity sensitivity);
+Replacement ReplaceMatches(const QString& body, const QList<Selection>& matches,
+                           const QString& replacement);
+
 // Normalized UTF-16 coordinates in the UI; keep each original separator for
 // I/O.
 struct Text {

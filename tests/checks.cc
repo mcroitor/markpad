@@ -173,6 +173,34 @@ void FormulaChecks() {
 int main(int argc, char** argv) {
   QApplication app(argc, argv);
   FormulaChecks();
+  {
+    Session s;
+    s.text = Text::Parse("Кот 🐈\r\nкот\nкот");
+    s.bom = true;
+    const auto original = s.text.Encode(s.bom);
+    auto hits = FindMatches(s.text.body, "кот", Qt::CaseInsensitive);
+    Check(hits.size() == 3 && hits[1].a == 7 &&
+              FindMatches(s.text.body, "кот", Qt::CaseSensitive).size() == 2 &&
+              FindMatches(s.text.body, "", Qt::CaseSensitive).isEmpty(),
+          "literal search uses UTF-16 offsets and respects case");
+    auto change = ReplaceMatches(s.text.body, hits, "кот");
+    Check(change.count == 1, "count only changed matches");
+    s.pos = {3, 0};
+    s.Edit(change.range, change.text, {0, 0});
+    auto edited = s.text.Encode(s.bom);
+    Check(edited == QByteArray("\xef\xbb\xbfкот 🐈\r\nкот\nкот"),
+          "replace all preserves BOM and mixed line endings");
+    s.Undo();
+    Check(!s.CanUndo() && s.pos.a == 3 && s.pos.b == 0 &&
+              s.text.Encode(s.bom) == original && !s.Dirty(),
+          "undo all replacements and restore selection");
+    s.Undo(true);
+    Check(s.text.Encode(s.bom) == edited, "redo all replacements");
+    change = ReplaceMatches("aaa", FindMatches("aaa", "aa", Qt::CaseSensitive),
+                            "aaaa");
+    Check(change.range.b == 2 && change.text == "aaaa" && change.count == 1,
+          "exclude overlapping and newly inserted matches");
+  }
   QTemporaryDir tmp;
   Check(tmp.isValid(), "temporary profile");
   QDir dir(argv[1]);

@@ -62,3 +62,7 @@ Feature: Preserve the author's most recent work
     When revision C is displayed before the result for B arrives
     Then the displayed pages still belong to C
 ```
+
+## Дополнения к исходному плану
+
+- [Find и Replace в текущем документе](docs/find-replace-plan.ru.md) — реализован поиск по исходнику с подтверждением перехода из визуальных режимов.

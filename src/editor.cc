@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
@@ -23,6 +24,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QVBoxLayout>
 
 #include "toolbar_icons.h"
 
@@ -158,7 +160,12 @@ Window::Window() {
   split->setSizes({860, 280});
   stack->addWidget(split);
   stack->addWidget(visual);
-  setCentralWidget(stack);
+  auto* central = new QWidget;
+  auto* layout = new QVBoxLayout(central);
+  layout->setContentsMargins(0, 0, 0, 0);
+  layout->setSpacing(0);
+  layout->addWidget(stack, 1);
+  setCentralWidget(central);
   stats = new QLabel;
   status = new QLabel;
   status->setTextFormat(Qt::PlainText);
@@ -285,6 +292,7 @@ void Window::Setup() {
   Add(edit, "copy", tr("Copy"), QKeySequence::Copy, [this] { Clipboard(1); });
   Add(edit, "paste", tr("Paste"), QKeySequence::Paste,
       [this] { Clipboard(2); });
+  SetupFind(edit);
   Add(
       edit, "settings", tr("Settings…"), QKeySequence("Ctrl+,"),
       [this] { Settings(); }, true);
@@ -503,6 +511,7 @@ void Window::RefreshOutline() {
 }
 
 void Window::Update() {
+  if (!find_bar->isHidden()) UpdateMatches();
   setWindowTitle((session.path.isEmpty() ? tr("Untitled")
                                          : QFileInfo(session.path).fileName()) +
                  (session.Dirty() ? " *" : "") + " — Markpad");
@@ -583,6 +592,7 @@ void Window::Select() {
   code->ensureCursorVisible();
 }
 void Window::Mode(int n) {
+  if (n) find_bar->hide();
   // Showing the splitter may reformat the still-hidden source document.
   // Ignore its notifications until Show has installed the current revision.
   syncing = true;
@@ -780,6 +790,29 @@ bool Window::eventFilter(QObject* object, QEvent* e) {
   // manager has not yet activated a newly exposed editor (notably WSLg).
   if (e->type() == QEvent::ShortcutOverride || e->type() == QEvent::KeyPress) {
     auto* key = static_cast<QKeyEvent*>(e);
+    if (object == query || object == replacement) {
+      const bool escape = key->key() == Qt::Key_Escape &&
+                          key->modifiers() == Qt::NoModifier;
+      const bool enter = object == query &&
+                         (key->key() == Qt::Key_Return ||
+                          key->key() == Qt::Key_Enter) &&
+                         !(key->modifiers() & (Qt::ControlModifier |
+                                               Qt::AltModifier | Qt::MetaModifier));
+      if (escape || enter) {
+        e->accept();
+        if (e->type() == QEvent::KeyPress) {
+          if (escape) {
+            find_bar->hide();
+            code->setFocus();
+          } else {
+            Navigate(key->modifiers() & Qt::ShiftModifier ? -1 : 1);
+          }
+        }
+        return true;
+      }
+      // Keep clipboard and undo shortcuts local to the input field.
+      return QMainWindow::eventFilter(object, e);
+    }
     for (auto* action : actions)
       if (action->isEnabled() && !action->shortcut().isEmpty() &&
           action->shortcut() == QKeySequence(key->keyCombination())) {
