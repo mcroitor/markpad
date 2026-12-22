@@ -9,7 +9,7 @@
 В корне исходников, **один раз**, если указанных каталогов ещё нет:
 
 ```sh
-git -c core.autocrlf=false clone --branch 1.0.6 --depth 1 https://github.com/mcroitor/TeXRender.git .work/texrender
+git -c core.autocrlf=false clone --branch 1.0.7 --depth 1 https://github.com/mcroitor/TeXRender.git .work/texrender
 git -c core.autocrlf=false clone --branch 0.29.0.gfm.13 --depth 1 https://github.com/github/cmark-gfm.git .work/cmark
 ```
 
@@ -18,14 +18,14 @@ git -c core.autocrlf=false clone --branch 0.29.0.gfm.13 --depth 1 https://github
 Чтобы обновить существующую копию TeXRender перед запуском `tools/deps.py`:
 
 ```sh
-git -C .work/texrender fetch --depth 1 origin tag 1.0.6
-git -C .work/texrender checkout --detach 1.0.6
+git -C .work/texrender fetch --depth 1 origin tag 1.0.7
+git -C .work/texrender checkout --detach 1.0.7
 ```
 
 После обновления выполните `tools/deps.py` отдельно в каждой ОС, затем пересоберите
 все конфигурации Markpad в свежих каталогах или с `--clean-first` после имени
 конфигурации в `tools/build.py`. Структура `Options` передаётся по значению:
-нельзя смешивать заголовки и библиотеку разных версий. CMake требует ровно 1.0.6.
+нельзя смешивать заголовки и библиотеку разных версий. CMake требует ровно 1.0.7.
 
 ### Windows · PowerShell
 
@@ -95,11 +95,11 @@ ctest --test-dir build/linux-Release --no-tests=error --output-on-failure
 ## Зависимости и права
 
 - Qt 6 — динамические библиотеки по умолчанию, статические для `MARKPAD_STATIC`. Условия зависят от модуля и комплекта (LGPL/GPL либо коммерческая лицензия); проверить уведомления конкретного комплекта перед распространением.
-- TeXRender 1.0.6 `6db838b8ddc121c40bdf4f2de6ada83a2c324f26` — MIT. В `share/TeXRender` локального префикса сохраняются LICENSE, stb-LICENSE, GUST-FONT-LICENSE, LPPL-1.3c и исходный архив Latin Modern Math. CPack включает этот каталог в ZIP и DEB.
+- TeXRender 1.0.7 `338e2e75b4ca9291535613f7be259db9ca94f044` — MIT. В `share/TeXRender` локального префикса сохраняются LICENSE, stb-LICENSE, GUST-FONT-LICENSE, LPPL-1.3c и исходный архив Latin Modern Math. CPack включает этот каталог в ZIP и DEB.
 - cmark-gfm 0.29.0.gfm.13 `587a12bb54d95ac37241377e6ddc93ea0e45439b` — BSD и уведомления компонентов в `.work/cmark/COPYING`.
 - Python/PyMuPDF, NumPy и Pillow нужны только для измерений.
 
-Версию приложения (сейчас `1.0.3`) задаёт `project` в `CMakeLists.txt`. Перед
+Версию приложения (сейчас `1.0.4`) задаёт `project` в `CMakeLists.txt`. Перед
 следующим выпуском увеличьте её явно: номер запуска CI не влияет на версию.
 После слияния PR в `main` GitHub Actions использует тег `v<версия>` и пакеты
 ZIP и установщик `-setup.exe` со статической Qt для Windows x64, DEB для Ubuntu 26.04 amd64 и `SHA256SUMS`. Распакуйте ZIP

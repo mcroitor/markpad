@@ -37,7 +37,7 @@ Choose a package on the [releases page](https://github.com/mcroitor/markpad/rele
 
 ## For Developers
 
-Markpad is written in C++20 and Qt 6. Markdown is parsed by [cmark-gfm](https://github.com/github/cmark-gfm), and formulas are rendered by [TeXRender 1.0.6](https://github.com/mcroitor/TeXRender/blob/1.0.6/docs/formula.md).
+Markpad is written in C++20 and Qt 6. Markdown is parsed by [cmark-gfm](https://github.com/github/cmark-gfm), and formulas are rendered by [TeXRender 1.0.7](https://github.com/mcroitor/TeXRender/blob/1.0.7/docs/formula.md).
 Use `$x$` inline or `$$x$$` on its own line for a centered block. Separate
 `$$` lines also work. See [formula examples and font styles](docs/quick-start.md#formulas).
 
