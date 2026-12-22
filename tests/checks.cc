@@ -167,6 +167,61 @@ void ListingChecks(QDir fixtures) {
   fresh.Reload();
   Check(fresh.error.contains("UTF-8"), "reject invalid encoding");
 }
+void DiagnosticChecks(QDir dir) {
+  auto read = [&](QString file) {
+    return Text::Parse(QString::fromUtf8(Read(dir.filePath(file)))).body;
+  };
+  auto source = read("diagnostics.md");
+  auto issues = MarkdownDiagnostics(source);
+  Check(issues.size() == 4, "four diagnostics in document order");
+  auto expect = [&](int i, Diagnostic::Rule rule, QString fragment, int line,
+                    int column) {
+    const auto& d = issues[i];
+    Check(d.rule == rule && !d.message.isEmpty() && d.line == line &&
+              d.column == column && d.source.a == source.indexOf(fragment) &&
+              d.source.b == d.source.a + fragment.size() &&
+              d.severity == (i ? Diagnostic::Warning : Diagnostic::Suggestion),
+          "diagnostic range: " + fragment);
+  };
+  expect(0, Diagnostic::HeadingJump, "### Пример", 3, 1);
+  expect(1, Diagnostic::MissingReference, "[описание][missing]", 5, 7);
+  expect(2, Diagnostic::ExtraCells, "лишняя ячейка", 9, 15);
+  expect(3, Diagnostic::UnclosedFence, "```cpp", 11, 1);
+  Check(MarkdownDiagnostics(read("clean.md")).isEmpty(), "fixed document");
+  for (QString clean :
+       {"### Section\n## Back\n### Subsection", "Title\n=====\n\n## Subsection",
+        "`[x][id]` and $[x][y]$ and \\[x][id] and [prose]",
+        "    [text][id]\n    ```", "<!-- [x][id] -->\n\n<div>\n[x][id]\n</div>",
+        "[text][A  B] ![alt][a b]\n\n[a b]: /ok", "> ~~~~\n> ~~~\n> ~~~~~\n",
+        "a | b\n---|---\nx | y |\nx\n", "a | b\n---|---\n`a\\|b` | c\n",
+        "a | b\n---|---\n$a|b$ | c\n", "[one\n\nwhich ends here][missing]",
+        "```md\n# Title\n### Example\n[a][b]\na|b\n---|---\nx|y|z\n```"}) {
+    Check(MarkdownDiagnostics(clean).isEmpty(), "no false warning: " + clean);
+  }
+  for (QString sample : {"```", "~~~~\nx\n~~~", "> ```\n> code\noutside",
+                         "- ```python\n  pass\n\noutside"}) {
+    auto result = MarkdownDiagnostics(sample);
+    Check(
+        result.size() == 1 && result.first().rule == Diagnostic::UnclosedFence,
+        "opening fence: " + sample);
+  }
+  for (QString sample : {"[имя][]", "![alt][id]", "[**bold**][missing]",
+                         "[two\nlines][id]", "[name][two\nlines]"}) {
+    auto result = MarkdownDiagnostics(sample);
+    Check(result.size() == 1 &&
+              result.first().rule == Diagnostic::MissingReference &&
+              result.first().source.a == 0 &&
+              result.first().source.b == sample.size(),
+          "explicit reference: " + sample);
+  }
+  auto table = MarkdownDiagnostics("> A|B\n> -|-\n> a|b|c|d\n");
+  Check(table.size() == 1 && table.first().rule == Diagnostic::ExtraCells &&
+            table.first().line == 3 && table.first().column == 7,
+        "multiple discarded cells inside quote");
+  auto indented = MarkdownDiagnostics("  A|B\n  -|-\na|b|c\n");
+  Check(indented.size() == 1 && indented.first().column == 5,
+        "row indentation independent of table header");
+}
 void BlockSpacingChecks() {
   for (int width : {0, 480}) {
     for (int leading : {100, 115, 150}) {
@@ -411,6 +466,7 @@ int main(int argc, char** argv) {
   Check(tmp.isValid(), "temporary profile");
   QDir dir(argv[1]);
   ListingChecks(dir.filePath("1.0.5"));
+  DiagnosticChecks(dir.filePath("1.0.6"));
   for (auto file : dir.entryList({"*.md", "*.svg"}, QDir::Files))
     Check(QFile::copy(dir.filePath(file), tmp.filePath(file)), file);
   QDir::setCurrent(tmp.path());

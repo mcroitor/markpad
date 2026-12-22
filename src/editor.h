@@ -82,6 +82,9 @@ class Window : public QMainWindow {
   void Start(QString path);
   const Session& Document() const { return session; }
 
+ signals:
+  void documentRevisionChanged();
+
  protected:
   void closeEvent(QCloseEvent*) override;
   bool eventFilter(QObject*, QEvent*) override;
@@ -95,6 +98,7 @@ class Window : public QMainWindow {
   QTimer outline_timer;
   void SetupOutline(QMenu* view);
   void RefreshOutline();
+  void SetupDiagnostics(QMenu* view);
   Surface* visual;
   QStackedWidget* stack;
   QToolBar* tools;

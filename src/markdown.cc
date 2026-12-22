@@ -4,6 +4,7 @@
 #include <texrender/render.h>
 
 #include <QAbstractTextDocumentLayout>
+#include <QBitArray>
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QDir>
@@ -368,6 +369,7 @@ class ParsedSource {
     return title;
   }
 
+  QList<Diagnostic> Diagnostics() const;
   QList<OutlineEntry> Outline() const {
     std::lock_guard guard(parser_mutex);
     QList<Formula> formulas;
@@ -540,6 +542,183 @@ class ParsedSource {
               [](auto& a, auto& b) { return a.source.a < b.source.a; });
   }
 };
+
+// GFM drops cells beyond the header width. Inspect only rows identified by
+// the parser, preserving the original offsets of the discarded text.
+Selection ExtraCells(QStringView s, const QBitArray& formula, int start,
+                     int end, int columns) {
+  while (start < end && s[start].isSpace()) ++start;
+  while (end > start && s[end - 1].isSpace()) --end;
+  if (start < end && s[start] == '|') ++start;
+  for (int i = start; i < end; ++i) {
+    if (formula.testBit(i)) continue;
+    if (s[i] == '\\') {
+      ++i;
+      continue;
+    }
+    if (s[i] != '|' || --columns != 0) continue;
+    int a = i + 1;
+    while (a < end && s[a].isSpace()) ++a;
+    if (a == end) break;  // Optional final delimiter.
+    if (s[end - 1] == '|' && !formula.testBit(end - 1)) {
+      int p = end - 1;
+      while (p > a && s[p - 1] == '\\') --p;
+      if ((end - 1 - p) % 2 == 0) --end;
+    }
+    while (end > a && s[end - 1].isSpace()) --end;
+    return a < end ? Selection{a, end} : Selection{i, i + 1};
+  }
+  return {};
+}
+
+QList<Diagnostic> ParsedSource::Diagnostics() const {
+  QList<Diagnostic> issues;
+  // Calculate columns incrementally after sorting so one long line with
+  // many unresolved links doesn't require scanning its prefix repeatedly.
+  auto add = [&](Diagnostic::Rule rule, Selection range, QString message) {
+    if (range.a < 0 || range.a >= range.b || range.b > s.size()) return;
+    issues.append({rule,
+                   rule == Diagnostic::HeadingJump ? Diagnostic::Suggestion
+                                                   : Diagnostic::Warning,
+                   range, 0, 0, std::move(message)});
+  };
+  auto tr = [](const char* text) {
+    return QCoreApplication::translate("MarkdownDiagnostics", text);
+  };
+  QList<Formula> formulas;
+  QBitArray text(s.size());
+  QBitArray continuation(starts.size());
+  {
+    std::lock_guard guard(parser_mutex);
+    auto root = Parse(formulas);
+    QBitArray formula(s.size());
+    for (const auto& f : formulas) formula.fill(true, f.source.a, f.source.b);
+    std::unique_ptr<cmark_iter, decltype(&cmark_iter_free)> it(
+        cmark_iter_new(root.get()), cmark_iter_free);
+    int previous = 0, links = 0;
+    listing::Config plain;
+    plain.enabled = false;
+    while (auto event = cmark_iter_next(it.get())) {
+      if (event == CMARK_EVENT_DONE) break;
+      auto* node = cmark_iter_get_node(it.get());
+      auto type = cmark_node_get_type(node);
+      if (type == CMARK_NODE_LINK || type == CMARK_NODE_IMAGE) {
+        links += event == CMARK_EVENT_ENTER ? 1 : -1;
+        continue;
+      }
+      if (event != CMARK_EVENT_ENTER || links) continue;
+      if (type == CMARK_NODE_CODE_BLOCK) {
+        int length, offset;
+        char marker;
+        if (!cmark_node_get_fenced(node, &length, &offset, &marker)) continue;
+        auto fence = Fence(node, plain);
+        if (!fence.closed)
+          add(Diagnostic::UnclosedFence, fence.opening,
+              tr("Unclosed code block. Add a closing fence of at least %1 %2 "
+                 "characters.")
+                  .arg(length)
+                  .arg(QChar::fromLatin1(marker)));
+      } else if (type == CMARK_NODE_HEADING) {
+        int level = cmark_node_get_heading_level(node);
+        if (previous && level > previous + 1) {
+          auto range = Range(node);
+          while (range.b > range.a && s[range.b - 1] == '\n') --range.b;
+          add(Diagnostic::HeadingJump, range,
+              tr("Heading jumps from H%1 to H%2. Consider H%3.")
+                  .arg(previous)
+                  .arg(level)
+                  .arg(previous + 1));
+        }
+        previous = level;
+      } else if (type == CMARK_NODE_PARAGRAPH) {
+        const int first = cmark_node_get_start_line(node);
+        const int last = cmark_node_get_end_line(node);
+        if (first > 0 && last > first && last <= starts.size())
+          continuation.fill(true, first, last);
+      } else if (type == CMARK_NODE_TEXT) {
+        // Resolved references, HTML, code, and definitions are not plain text.
+        auto r = Range(node);
+        text.fill(true, r.a, r.b);
+      } else if (Kind(node) == "table") {
+        int cols = cmark_gfm_extensions_get_table_columns(node);
+        int quotes = 0;
+        for (auto* p = cmark_node_parent(node); p; p = cmark_node_parent(p))
+          if (cmark_node_get_type(p) == CMARK_NODE_BLOCK_QUOTE) ++quotes;
+        auto* row = cmark_node_first_child(node);
+        while (row && (row = cmark_node_next(row))) {
+          int line = cmark_node_get_start_line(row);
+          if (line < 1 || line > starts.size()) continue;
+          int end = line < starts.size() ? offsets[starts[line]] - 1 : s.size();
+          // cmark gives every row the header's start column. The actual
+          // amount of indentation and quote padding may differ per row.
+          int start = offsets[starts[line - 1]];
+          for (int q = 0; q < quotes; ++q) {
+            while (start < end && s[start].isSpace()) ++start;
+            if (start < end && s[start] == '>') ++start;
+          }
+          auto extra = ExtraCells(s, formula, start, end, cols);
+          if (extra.a != extra.b)
+            add(Diagnostic::ExtraCells, extra,
+                tr("Extra table cells are omitted. The header defines %1 "
+                   "columns.")
+                    .arg(cols));
+        }
+      }
+    }
+  }
+  for (const auto& f : formulas) text.fill(false, f.source.a, f.source.b);
+  // Only explicit references ([text][id], [text][]) are actionable.
+  // A single bracketed phrase is valid ordinary prose.
+  QList<int> brackets;
+  int lastOpen = -1, lastClose = -1, sourceLine = 0;
+  for (int i = 0; i < s.size(); ++i) {
+    if (s[i] == '\n') {
+      if (!continuation.testBit(++sourceLine)) brackets.clear();
+      continue;
+    }
+    if (!text.testBit(i)) continue;
+    if (s[i] == '\\') {
+      if (i + 1 < s.size() && s[i + 1] != '\n') ++i;
+    } else if (s[i] == '[') {
+      brackets.append(i);
+    } else if (s[i] == ']' && !brackets.isEmpty()) {
+      int open = brackets.takeLast();
+      if (lastOpen >= 0 && lastClose + 1 == open) {
+        auto label = s.mid(open + 1, i - open - 1);
+        if (label.isEmpty())
+          label = s.mid(lastOpen + 1, lastClose - lastOpen - 1);
+        if (!label.trimmed().isEmpty() && label.size() <= 999) {
+          int start = lastOpen;
+          if (start && s[start - 1] == '!') --start;
+          add(Diagnostic::MissingReference, {start, i + 1},
+              tr("No definition for reference [%1].").arg(label));
+        }
+        lastOpen = -1;
+      } else {
+        lastOpen = open;
+        lastClose = i;
+      }
+    }
+  }
+  std::stable_sort(
+      issues.begin(), issues.end(),
+      [](const auto& a, const auto& b) { return a.source.a < b.source.a; });
+  int pos = 0, line = 1, column = 1;
+  for (auto& issue : issues) {
+    while (pos < issue.source.a) {
+      auto c = s[pos++];
+      if (c == '\n') {
+        ++line;
+        column = 1;
+      } else if (!c.isLowSurrogate()) {
+        ++column;
+      }
+    }
+    issue.line = line;
+    issue.column = column;
+  }
+  return issues;
+}
 
 class Builder : private ParsedSource {
  public:
@@ -1196,6 +1375,9 @@ MathResult Math(const QString& body, bool display, FormulaFont font) {
 Rendered Render(const Input& input) { return Builder(input).Run(); }
 QList<OutlineEntry> DocumentOutline(const QString& source) {
   return ParsedSource(source).Outline();
+}
+QList<Diagnostic> MarkdownDiagnostics(const QString& source) {
+  return ParsedSource(source).Diagnostics();
 }
 int Rendered::ToView(int source) const {
   int last = 0, end = 0;

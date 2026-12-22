@@ -14,6 +14,9 @@ In all modes, you edit a single document. You can modify a table in the visual m
 
 Hotkey `Alt+1`. Edit the source markup. Press `F9` to open the tree of headings, tables, images, and links.
 
+In any view press `F8` for [Markdown diagnostics](docs/quick-start.md#markdown-diagnostics).
+Select a warning or suggestion to jump to its source.
+
 ### Continuous
 
 ![WYSIWYG view](images/wysiwygview.png)

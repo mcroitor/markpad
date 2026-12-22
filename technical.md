@@ -8,6 +8,19 @@ Use disposable copies of the [fixtures](fixtures/). Some contain significant tra
 
 ## Candidate checks
 
+### Markdown diagnostics (1.0.6)
+
+Open `fixtures/1.0.6/diagnostics.md` and press F8. Expect one suggestion
+(heading level) and three warnings (missing reference, discarded table
+cell and unclosed fence). Click the table warning from Paged and check the
+selection `лишняя ячейка` in Markdown. From Continuous, press Enter on
+the reference warning: the selection must be `[описание][missing]`.
+Check that navigation leaves the file clean. Replace the selection with
+plain text, wait for the warning to disappear and undo. Open
+`fixtures/1.0.6/clean.md` with the panel visible; expect no issues.
+
+### General checks
+
 | Check | Inputs | Action and expected result |
 |---|---|---|
 | EX-01 · AC-01, AC-04 | `preserve-lf.md`, `preserve-crlf-bom.md` | Cycle through all views, then Save As with unchanged BOM choice. Compare every byte with the input. |

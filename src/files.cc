@@ -86,6 +86,7 @@ void Window::Recover() {
     prompt.exec();
     if (prompt.clickedButton() == restore) {
       session = std::move(restored);
+      counted = ~quint64(0);
       ResetFind();
       Show();
       return;

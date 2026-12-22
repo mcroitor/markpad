@@ -409,6 +409,7 @@ void Window::Setup() {
   command("break", tr("Page Break"), "Ctrl+Shift+Return");
   auto* view = menuBar()->addMenu(tr("&View"));
   SetupOutline(view);
+  SetupDiagnostics(view);
   Add(view, "full", tr("Full Screen"), QKeySequence("F11"),
       [this] { isFullScreen() ? showNormal() : showFullScreen(); });
   auto* zoomMenu = view->addMenu(tr("Zoom"));
@@ -581,6 +582,7 @@ void Window::Update() {
     actions[key]->setEnabled(session.pos.a != session.pos.b);
   if (counted != session.revision) {
     counted = session.revision;
+    emit documentRevisionChanged();
     auto& s = session.text.body;
     int words = 0;
     bool in_word = false;
