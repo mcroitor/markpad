@@ -56,6 +56,59 @@ int main(int argc, char** argv) {
   {
     Window w;
     w.show();
+    w.Start(fixtures.filePath("1.0.6/diagnostics.md"));
+    Check(QTest::qWaitForWindowExposed(&w), "diagnostics window");
+    auto* source = w.findChild<QPlainTextEdit*>("source");
+    auto* rows = w.findChild<QTreeWidget*>("diagnosticsList");
+    auto run = [&](QString name) {
+      w.findChild<QAction*>(name)->trigger();
+      app.processEvents();
+    };
+    auto ready = [&](int count) {
+      return QTest::qWaitFor(
+          [&] {
+            return rows->isEnabled() && rows->topLevelItemCount() == count;
+          },
+          5000);
+    };
+    Check(rows && !rows->isVisible(), "diagnostics initially hidden");
+    const auto revision = w.Document().revision;
+    const auto original = source->toPlainText();
+    QTest::keyClick(source, Qt::Key_F8);
+    Check(ready(4) && rows->isVisible(), "F8 shows diagnostics");
+    if (qEnvironmentVariableIsSet("MARKPAD_SHOTS"))
+      w.grab().save(qEnvironmentVariable("MARKPAD_SHOTS") + "/diagnostics.png");
+    for (auto mode : {"mode1", "mode2"}) {
+      run(mode);
+      rows->setCurrentItem(rows->topLevelItem(1));
+      rows->setFocus();
+      QTest::keyClick(rows, Qt::Key_Return);
+      app.processEvents();
+      Check(source->isVisible() &&
+                source->textCursor().selectedText() == "[описание][missing]" &&
+                revision == w.Document().revision && !w.Document().Dirty(),
+            "jump selects exact source without edit");
+    }
+    source->insertPlainText("fixed");
+    Check(!rows->isEnabled() && ready(3),
+          "stale locations disabled during edits");
+    run("undo");
+    Check(ready(4) && source->toPlainText() == original,
+          "diagnostics after undo");
+    auto* item = rows->topLevelItem(2);
+    QTest::mouseClick(rows->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      rows->visualItemRect(item).center());
+    Check(source->textCursor().selectedText() == "лишняя ячейка",
+          "click selects discarded table text");
+    w.Start(fixtures.filePath("1.0.6/clean.md"));
+    Check(ready(0), "new document clears previous diagnostics");
+    run("diagnostics");
+    Check(!rows->isVisible(), "diagnostics hidden");
+    QSettings().clear();
+  }
+  {
+    Window w;
+    w.show();
     w.Start(fixtures.filePath("1.0.5/cpp.md"));
     auto* editor = w.findChild<QPlainTextEdit*>("source");
     auto* surface = w.findChild<Surface*>();

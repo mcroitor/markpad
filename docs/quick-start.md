@@ -9,6 +9,23 @@ Switch views while editing the same document:
 - **Alt+2** — edit formatted text in a continuous view.
 - **Alt+3** — check page breaks and margins before printing.
 
+## Markdown diagnostics
+
+Press **F8** or choose **View → Diagnostics** in any view. The panel checks
+the current text, including unsaved edits. Each row shows a source fragment,
+its line and column (starting at 1), and a description. Click a row or
+select it and press **Enter** to switch to Markdown and select the fragment.
+
+- **Warning:** a code block has no closing fence, an explicit reference
+  such as `[text][label]` or `[text][]` lacks a definition, or a table row
+  contains more cells than its header. Extra cells are omitted from the
+  formatted document. Escape a literal pipe in a table cell as `\|`.
+- **Suggestion:** consecutive headings skip a level, for example H1 to H3.
+
+After an edit the list is disabled briefly until the new results are ready.
+Diagnostics never change your file or prevent saving. Press **F8** again
+to close the panel and stop automatic checks.
+
 ## Find and replace
 
 Press **Ctrl+F** to find text or **Ctrl+H** to replace it. From a formatted

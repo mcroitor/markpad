@@ -93,6 +93,14 @@ struct OutlineEntry {
   int level, end;
 };
 QList<OutlineEntry> DocumentOutline(const QString& source);
+struct Diagnostic {
+  enum Rule { UnclosedFence, HeadingJump, MissingReference, ExtraCells } rule;
+  enum Severity { Warning, Suggestion } severity;
+  Selection source;  // Half-open UTF-16 range in the normalized source.
+  int line, column;  // One-based, column counts Unicode scalars.
+  QString message;
+};
+QList<Diagnostic> MarkdownDiagnostics(const QString& source);
 QList<Formula> FormulaRanges(const QString& source);
 struct MathResult {
   QImage image;
