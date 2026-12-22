@@ -21,7 +21,7 @@
 
 ## Сборка и прототип P0
 
-Матрица — D-02. Отдельные каталоги Ninja для ОС и конфигураций, CMake 3.22+, C++20, Qt 6.8+ Core/Gui/Widgets/PrintSupport, Qt Test для CTest. `find_package(TeXRender 1.0.5 EXACT CONFIG REQUIRED)` с локальным префиксом для каждого комплекта. Точную ревизию проверяет `tools/deps.py`; при конфигурации приложения сеть не нужна. Версии и условия распространения зависимостей указаны в [BUILD.md](BUILD.md).
+Матрица — D-02. Отдельные каталоги Ninja для ОС и конфигураций, CMake 3.22+, C++20, Qt 6.8+ Core/Gui/Widgets/PrintSupport, Qt Test для CTest. `find_package(TeXRender 1.0.7 EXACT CONFIG REQUIRED)` с локальным префиксом для каждого комплекта. Точную ревизию проверяет `tools/deps.py`; при конфигурации приложения сеть не нужна. Версии и условия распространения зависимостей указаны в [BUILD.md](BUILD.md).
 
 ### Формулы в Markpad 1.0.1
 
