@@ -1,0 +1,42 @@
+[
+  {
+    "mode": "M",
+    "editable": "source",
+    "source": true,
+    "diagram": false,
+    "previewReadOnly": false,
+    "paged": false
+  },
+  {
+    "mode": "C",
+    "editable": "visual",
+    "source": false,
+    "diagram": true,
+    "previewReadOnly": false,
+    "paged": false
+  },
+  {
+    "mode": "P",
+    "editable": "visual",
+    "source": false,
+    "diagram": true,
+    "previewReadOnly": false,
+    "paged": true
+  },
+  {
+    "mode": "MC",
+    "editable": "source",
+    "source": true,
+    "diagram": true,
+    "previewReadOnly": true,
+    "paged": false
+  },
+  {
+    "mode": "MP",
+    "editable": "source",
+    "source": true,
+    "diagram": true,
+    "previewReadOnly": true,
+    "paged": true
+  }
+]

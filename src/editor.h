@@ -1,12 +1,14 @@
 #pragma once
 
 #include <QAbstractScrollArea>
+#include <QFutureWatcher>
 #include <QMainWindow>
 #include <QPlainTextEdit>
 #include <QSettings>
 #include <QTimer>
 #include <functional>
 
+#include "format.h"
 #include "markdown.h"
 
 class QSplitter;
@@ -43,6 +45,9 @@ class QTreeWidget;
 
 struct Preferences {
   Style style;
+  bool formatOnSave = false;
+  bool mermaid = true;
+  FormatRules formatRules{true, true, true, true};
   bool recovery = true, wrap = true, lines = true;
   int interval = 60, theme = 0;
   std::array<bool, 4> marks{};
@@ -66,6 +71,7 @@ class Surface : public QAbstractScrollArea {
   std::function<void()> moved, reflow;
   std::function<void(QString)> insert;
   std::function<void(int)> activate;
+  std::function<void(Selection)> editDiagram;
   void Set(Rendered data, Selection pos);
   void Select(Selection pos);
   void Reveal();
@@ -106,6 +112,7 @@ class Window : public QMainWindow {
 
  signals:
   void documentRevisionChanged();
+  void diagramsChanged();
 
  protected:
   void closeEvent(QCloseEvent*) override;
@@ -137,6 +144,14 @@ class Window : public QMainWindow {
   bool scrolling = false, layoutReady = false;
   bool previewLeading = false;
   QTimer refresh, deadline;
+  QTimer diagramTimer;
+  QFutureWatcher<Diagrams> diagramWorker;
+  Cancellation diagramCancel;
+  Diagrams diagrams;
+  bool diagramBusy = false;
+  void StartDiagrams();
+  void EditDiagram(Selection block);
+  void RetryDiagrams();
   quint64 displayed = ~quint64(0);
   QString displayedText;
   QList<QAction*> mutations;
@@ -185,6 +200,7 @@ class Window : public QMainWindow {
   static constexpr int recentLimit = 5;
   void UpdateRecent(QString path = {});
   bool Save(bool as);
+  bool ApplyFormatting(QString path = {}, bool bom = false);
   bool Abandon();
   void Recovery();
   void Remember();

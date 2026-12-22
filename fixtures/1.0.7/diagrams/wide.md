@@ -1,0 +1,4 @@
+```mermaid
+flowchart LR
+    N1[Stage 1] --> N2[Stage 2] --> N3[Stage 3] --> N4[Stage 4] --> N5[Stage 5] --> N6[Stage 6] --> N7[Stage 7] --> N8[Stage 8] --> N9[Stage 9] --> N10[Stage 10] --> N11[Stage 11] --> N12[Stage 12] --> N13[Stage 13] --> N14[Stage 14]
+```

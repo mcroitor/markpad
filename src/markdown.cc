@@ -25,6 +25,8 @@
 #include <mutex>
 #include <tuple>
 
+#include "format.h"
+
 using Node = cmark_node;
 namespace {
 // Qt's image layout ignores baselineOffset. AlignBaseline reserves the
@@ -760,6 +762,7 @@ class Builder : private ParsedSource {
   bool first = true, pending_break = false;
   int depth = 0, quote = 0;
   QString prefix;
+  bool engineReported = false;
   QList<QTextBlock> toc, heads;
   QStringList titles;
   using MathKey = std::tuple<QString, bool, FormulaFont>;
@@ -914,7 +917,9 @@ class Builder : private ParsedSource {
     result.html += text.toHtmlEscaped();
   }
   void Picture(const QImage& image, const QString& alt, Selection r,
-               double factor, double baseline = 0, bool display = false) {
+               double factor, double baseline = 0, bool display = false,
+               QSizeF diagramSize = {}) {
+    const bool diagram = !diagramSize.isEmpty();
     int pos = cur.position();
     auto name = "markpad:" + QString::number(image.cacheKey());
     auto& doc = *result.doc;
@@ -926,8 +931,9 @@ class Builder : private ParsedSource {
     if (!in.width)
       factor = qMin(factor, (doc.pageSize().height() - (display ? 0 : 12)) /
                                 image.height());
-    format.setWidth(image.width() * factor);
-    format.setHeight(image.height() * factor);
+    // Keep pagination independent of rounding and size caps in raster output.
+    format.setWidth(diagram ? diagramSize.width() : image.width() * factor);
+    format.setHeight(diagram ? diagramSize.height() : image.height() * factor);
     if (baseline > 0 && !display) {
       auto font = doc.defaultFont();
       const double below = (image.height() - baseline) * factor;
@@ -946,14 +952,22 @@ class Builder : private ParsedSource {
       cur.insertText(QString(QChar::ObjectReplacementCharacter), format);
     } else
       cur.insertImage(format);
-    result.spans.append(
-        {r, {pos, cur.position()}, baseline ? "formula" : "image", false});
+    result.spans.append({r,
+                         {pos, cur.position()},
+                         diagram    ? "diagram"
+                         : baseline ? "formula"
+                                    : "image",
+                         false});
     if (in.export_html) {
       QByteArray data;
       QBuffer buffer(&data);
       buffer.open(QIODevice::WriteOnly);
       image.save(&buffer, "PNG");
       result.html += "<img alt=\"" + alt.toHtmlEscaped() + "\"";
+      if (diagram)
+        result.html +=
+            QString(" style=\"width:%1pt;max-width:100%;height:auto\"")
+                .arg(format.width());
       if (baseline > 0) {
         result.html +=
             QString(" style=\"width:%1pt;height:%2pt;vertical-align:%3pt\"")
@@ -1164,13 +1178,65 @@ class Builder : private ParsedSource {
       tag = level ? "h" + QString::number(level) : "p";
     } else if (kind == "html_block" || kind == "html_inline" ||
                kind == "code_block" || kind == "code") {
-      if (kind.endsWith("_block")) Block();
       auto raw = Literal(n);
       if (raw.endsWith('\n')) raw.chop(1);
       int length = 0, offset = 0;
       char fence = 0;
       const bool fenced = kind == "code_block" &&
                           cmark_node_get_fenced(n, &length, &offset, &fence);
+      listing::Fence listingData;
+      if (fenced) {
+        listingData = Fence(n, in.style.highlights, !in.export_html);
+        if (in.mermaid && listing::EligibleForDiagram(listingData)) {
+          const auto& f = listingData;
+          result.diagramSources.insert(f.literal);
+          auto it = in.diagrams.constFind(f.literal);
+          if (it == in.diagrams.cend()) {
+            if (result.diagramSources.size() > 256)
+              result.diagramIssues.append(
+                  {f.opening, "Diagram document limit exceeded"});
+            else if (result.pendingDiagrams.size() < 256 &&
+                     !result.pendingDiagrams.contains(f.literal)) {
+              result.pendingDiagrams.append(f.literal);
+              result.pendingPositions.append(f.opening.a);
+            }
+          } else if (!it->image.isNull()) {
+            Block(0, true);
+            auto& doc = *result.doc;
+            double width =
+                doc.pageSize().width() - cur.blockFormat().leftMargin() - 24;
+            double scale = qMin(1., qMax(1., width) / it->points.width());
+            if (!in.width)
+              scale = qMin(scale, qMax(1., doc.pageSize().height() -
+                                               in.style.spacing - 16) /
+                                      it->points.height());
+            if (scale < .5 || it->reduced)
+              result.diagramIssues.append(
+                  {f.opening,
+                   QCoreApplication::translate(
+                       "Mermaid", "Diagram reduced. Check readability."),
+                   true});
+            result.html += "<div style=\"text-align:center\">";
+            Picture(it->image, "Mermaid diagram", r, 1, 0, false,
+                    it->points * scale);
+            result.html += "</div>";
+            return;
+          } else if (!it->unavailable || !engineReported) {
+            engineReported |= it->unavailable;
+            auto target = f.opening;
+            for (const auto& line : f.lines) {
+              if (it->offset < line.literal ||
+                  it->offset >= line.literal + line.length)
+                continue;
+              target.a = line.source + it->offset - line.literal;
+              target.b = target.a + (s.at(target.a).isHighSurrogate() ? 2 : 1);
+              break;
+            }
+            result.diagramIssues.append({target, it->error});
+          }
+        }
+      }
+      if (kind.endsWith("_block")) Block();
       if (fenced) {
         int newline = s.indexOf('\n', r.a);
         if (newline >= r.a && newline < r.b) r.a = newline + 1;
@@ -1207,7 +1273,7 @@ class Builder : private ParsedSource {
       if (fenced) {
         if (!raw.isEmpty()) result.spans.last().fenced = true;
         const auto& config = in.style.highlights;
-        const auto fence = Fence(n, config, !in.export_html);
+        const auto& fence = listingData;
         auto& listingBlock = result.codeBlocks.last();
         listingBlock.kind = listing::Classify(fence);
         listingBlock.presentation = listing::ChoosePresentation(fence, false);
@@ -1300,6 +1366,64 @@ class Builder : private ParsedSource {
 
 #include "markdown.moc"
 
+formatting::Structure formatting::Analyze(const QString& source) {
+  std::lock_guard guard(parser_mutex);
+  ParsedSource parsed(source);
+  QList<Formula> formulas;
+  auto root = parsed.Parse(formulas);
+  Structure result;
+  // GFM XML omits source coordinates but retains hierarchy, attributes,
+  // literals, links, breaks and list properties. Include masked math too.
+  auto* xml = cmark_render_xml(root.get(), CMARK_OPT_DEFAULT);
+  if (!xml) {
+    result.unsafe = true;
+    return result;
+  }
+  result.semantic = xml;
+  cmark_get_default_mem_allocator()->free(xml);
+  for (const auto& f : formulas) {
+    result.semantic += '\0';
+    result.semantic += source.mid(f.source.a, f.source.b - f.source.a).toUtf8();
+  }
+  listing::Config plain;
+  plain.enabled = false;
+  std::unique_ptr<cmark_iter, decltype(&cmark_iter_free)> it(
+      cmark_iter_new(root.get()), cmark_iter_free);
+  while (auto event = cmark_iter_next(it.get())) {
+    if (event == CMARK_EVENT_DONE) break;
+    if (event != CMARK_EVENT_ENTER) continue;
+    auto* n = cmark_iter_get_node(it.get());
+    auto kind = Kind(n);
+    if (kind == "code_block") {
+      int length, offset;
+      char marker;
+      if (cmark_node_get_fenced(n, &length, &offset, &marker) &&
+          !parsed.Fence(n, plain).closed)
+        result.unsafe = true;
+    }
+    if (kind == "tasklist")
+      result.semantic +=
+          cmark_gfm_extensions_get_tasklist_item_checked(n) ? '1' : '0';
+    int cols = kind == "table" ? cmark_gfm_extensions_get_table_columns(n) : 0;
+    if (cols) {
+      result.semantic += QByteArray::number(cols) + ':';
+      result.semantic.append(reinterpret_cast<const char*>(
+                                 cmark_gfm_extensions_get_table_alignments(n)),
+                             cols);
+    }
+    if (cmark_node_parent(n) != root.get()) continue;
+    bool simple = kind == "paragraph" || kind == "heading";
+    for (auto* child = cmark_node_first_child(n); child && simple;
+         child = cmark_node_next(child))
+      simple = Kind(child) == "text" || Kind(child) == "softbreak";
+    result.blocks.append(
+        {cmark_node_get_start_line(n) - 1, cmark_node_get_end_line(n) - 1,
+         kind == "heading" ? cmark_node_get_heading_level(n) : 0, cols,
+         simple});
+  }
+  return result;
+}
+
 Style::Style() {
   code = QFontDatabase::systemFont(QFontDatabase::FixedFont);
   code.setPointSize(11);
@@ -1379,6 +1503,18 @@ MathResult Math(const QString& body, bool display, FormulaFont font) {
   return result;
 }
 Rendered Render(const Input& input) { return Builder(input).Run(); }
+Rendered RenderOutput(Input input, Cancellation cancel) {
+  if (input.mermaid) {
+    listing::Config plain;
+    plain.enabled = false;
+    QList<Formula> math;
+    QStringList sources;
+    for (const auto& fence : CodeFences(input.source, plain, math))
+      if (listing::EligibleForDiagram(fence)) sources.append(fence.literal);
+    input.diagrams = BuildDiagrams(sources, true, cancel);
+  }
+  return Render(input);
+}
 QList<OutlineEntry> DocumentOutline(const QString& source) {
   return ParsedSource(source).Outline();
 }
@@ -1427,6 +1563,11 @@ bool Rendered::Editable(Selection v) const {
   if (spans.isEmpty()) return doc->isEmpty();
   if (v.start() < spans.first().visual.a) return false;
   for (auto& x : spans) {
+    if (x.kind == "diagram" &&
+        (v.a == v.b ? v.a >= x.visual.a && v.a <= x.visual.b
+                    : v.start() < x.visual.b && v.end() > x.visual.a &&
+                          (v.start() != x.visual.a || v.end() != x.visual.b)))
+      return false;
     if (v.a == v.b && !x.direct && v.a > x.visual.a && v.a < x.visual.b)
       return false;
     if (x.direct || x.visual.b <= v.start() || x.visual.a >= v.end()) continue;

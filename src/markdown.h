@@ -9,6 +9,7 @@
 #include <array>
 #include <memory>
 
+#include "diagrams.h"
 #include "highlights.h"
 #include "session.h"
 
@@ -53,6 +54,15 @@ struct Formula {
   int errorPosition = -1;
 };
 struct Rendered {
+  struct DiagramIssue {
+    Selection source;
+    QString message;
+    bool suggestion = false;
+  };
+  QList<DiagramIssue> diagramIssues;
+  QStringList pendingDiagrams;
+  QList<int> pendingPositions;
+  QSet<QString> diagramSources;
   std::unique_ptr<QTextDocument> doc;
   struct CodeBlock {
     QTextBlock first, last;
@@ -85,11 +95,14 @@ struct Input {
   bool export_html = false;
   bool separators = false;
   bool paper = false, darkCode = false;
+  bool mermaid = false;
+  Diagrams diagrams{};
 };
 QList<listing::Fence> CodeFences(const QString& source,
                                  const listing::Config& config,
                                  QList<Formula>& formulas);
 Rendered Render(const Input& input);
+Rendered RenderOutput(Input input, Cancellation cancel = {});
 struct OutlineEntry {
   enum Kind { Heading, Table, Image, Link } kind;
   QString label, destination;
@@ -97,7 +110,13 @@ struct OutlineEntry {
 };
 QList<OutlineEntry> DocumentOutline(const QString& source);
 struct Diagnostic {
-  enum Rule { UnclosedFence, HeadingJump, MissingReference, ExtraCells } rule;
+  enum Rule {
+    UnclosedFence,
+    HeadingJump,
+    MissingReference,
+    ExtraCells,
+    Mermaid
+  } rule;
   enum Severity { Warning, Suggestion } severity;
   Selection source;  // Half-open UTF-16 range in the normalized source.
   int line, column;  // One-based, column counts Unicode scalars.

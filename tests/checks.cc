@@ -10,7 +10,9 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
+#include <QThread>
 
+#include "format.h"
 #include "markdown.h"
 
 namespace {
@@ -25,6 +27,129 @@ void Check(bool ok, QString name) {
     std::exit(1);
   }
   qInfo() << "PASS" << name;
+}
+#ifdef MARKPAD_MERMAN
+void DiagramChecks(QDir dir) {
+  Check(MermanStatus().contains("0.13.1"), "native SDK: " + MermanStatus());
+  auto cases =
+      QJsonDocument::fromJson(Read(dir.filePath("cases.json"))).array();
+  Check(cases.size() == 12, "diagram documents");
+  for (auto value : cases) {
+    auto item = value.toObject();
+    auto name = item["file"].toString();
+    Input input;
+    input.source =
+        Text::Parse(QString::fromUtf8(Read(dir.filePath(name)))).body;
+    input.mermaid = true;
+    input.style.highlights.enabled = false;
+    input.export_html = true;
+    auto output = RenderOutput(input);
+    QStringList expected, actual;
+    for (auto kind : item["expected"].toArray()) expected << kind.toString();
+    for (const auto& span : output.spans) {
+      if (span.kind == "diagram") actual << "diagram";
+      if (span.kind == "code_block") {
+        bool bad = false;
+        for (const auto& issue : output.diagramIssues)
+          if (!issue.suggestion &&
+              input.source.indexOf('\n', issue.source.a) + 1 == span.source.a)
+            bad = true;
+        actual << (bad ? "error" : "code");
+      }
+    }
+    if (actual != expected) {
+      qWarning() << name << expected << actual;
+      for (const auto& issue : output.diagramIssues)
+        qWarning() << issue.message;
+    }
+    Check(output.error.isEmpty() && output.pendingDiagrams.isEmpty() &&
+              actual == expected &&
+              output.html.count("alt=\"Mermaid diagram\"") ==
+                  expected.count("diagram"),
+          name + " real Merman");
+    input.mermaid = false;
+    Check(RenderOutput(input).codeBlocks.size() == expected.size(),
+          name + " disabled");
+  }
+  auto missing =
+      BuildDiagrams({"flowchart TD\nA-->B"}, false, {}, dir.filePath("absent"));
+  Check(missing.cbegin()->unavailable, "missing SDK fallback");
+  auto tooLarge = BuildDiagrams({QString(262145, 'a')}, false);
+  Check(!tooLarge.cbegin()->error.isEmpty(), "Mermaid size limit");
+  Input bad;
+  bad.mermaid = true;
+  bad.source = "> ```mermaid\n> flowchart TD\n> A[яя]\n> 🦊[bad\n> ```\n";
+  auto issues = RenderOutput(bad).diagramIssues;
+  Check(issues.size() == 1 &&
+            bad.source.mid(issues.first().source.a,
+                           issues.first().source.b - issues.first().source.a) ==
+                "🦊",
+        "UTF-8 byte offset in quoted Mermaid");
+  for (auto test : {"abi", "exit", "size", "timeout"}) {
+    qputenv("MARKPAD_FAKE_SDK", test);
+    auto fault = BuildDiagrams({"flowchart TD\nA-->B\n"}, false, {},
+                               QCoreApplication::applicationFilePath());
+    qunsetenv("MARKPAD_FAKE_SDK");
+    Check(!fault.cbegin()->error.isEmpty(), QString("renderer fault: ") + test);
+  }
+  Check(
+      !BuildDiagrams({"flowchart TD\nA-->B\n"}, false).cbegin()->image.isNull(),
+      "next renderer job recovers");
+}
+#endif
+void FormattingChecks(QDir dir) {
+  Check(formatting::Analyze("- first\n- second").semantic !=
+            formatting::Analyze("- first\n\n- second").semantic,
+        "list tightness guard");
+  Check(formatting::Analyze("|a|b|\n|:-|-:|").semantic !=
+            formatting::Analyze("|a|b|\n|-:|-:|").semantic,
+        "table alignment guard");
+  auto cases =
+      QJsonDocument::fromJson(Read(dir.filePath("cases.json"))).array();
+  Check(cases.size() == 22, "formatting fixtures");
+  QTemporaryDir temp;
+  for (auto value : cases) {
+    auto item = value.toObject();
+    auto name = item["input"].toString();
+    auto file = dir.filePath(name);
+    Session s;
+    Check(s.Load(file).isEmpty(), name);
+    auto expected = Read(dir.filePath(item["expected"].toString()));
+    s.pos = {int(s.text.body.size()), 0};
+    auto plan = FormatMarkdown(s.Snapshot());
+    Check(plan.candidate.text.Encode(s.bom) == expected,
+          name + " bytes " + plan.reason);
+    Check(
+        s.Commit(plan.candidate, temp.path() + "/missing/file", s.bom).size() >
+                0 &&
+            !s.Dirty() && !s.CanUndo(),
+        name + " failed save");
+    auto copy = temp.filePath(name);
+    Check(s.Commit(plan.candidate, copy, s.bom).isEmpty() &&
+              Read(copy) == expected && !s.Dirty() &&
+              s.CanUndo() == item["changed"].toBool() &&
+              s.pos.a == s.text.body.size() && s.pos.b == 0 &&
+              FormatMarkdown(s.Snapshot()).edits.isEmpty(),
+          name + " history and idempotence");
+    if (s.CanUndo()) {
+      Check(!s.Commit(plan.candidate).isEmpty(), name + " stale");
+      s.Undo();
+      Check(s.Dirty() && !s.CanUndo() && s.text.Encode(s.bom) == Read(file),
+            name + " undo");
+      s.Undo(true);
+      Check(!s.Dirty() && s.text.Encode(s.bom) == expected, name + " redo");
+    }
+  }
+  int i = 0;
+  for (QString text : {"#   x", "# a\nb", "a\n\n\nb", "|a|b|\n|-|-|"}) {
+    Session s;
+    s.text = Text::Parse(text);
+    FormatRules rules{true, true, true, true};
+    rules[i++] = false;
+    Check(!FormatMarkdown(s.Snapshot()).edits.isEmpty() &&
+              FormatMarkdown(s.Snapshot(), rules).edits.isEmpty(),
+          "individual formatting switch");
+  }
 }
 void MermaidChecks(QDir dir) {
   using namespace listing;
@@ -509,6 +634,18 @@ void FormulaChecks() {
 }
 }  // namespace
 int main(int argc, char** argv) {
+  if (argc == 1 && qEnvironmentVariableIsSet("MARKPAD_FAKE_SDK")) {
+    auto mode = qEnvironmentVariable("MARKPAD_FAKE_SDK");
+    if (mode == "timeout") QThread::sleep(7);
+    if (mode == "exit") return 7;
+    if (mode == "size") {
+      QByteArray chunk(65536, 'x');
+      for (int n = 0; n < 725; ++n)
+        fwrite(chunk.constData(), 1, chunk.size(), stdout);
+    } else
+      fputs("{\"abi\":0}", stdout);
+    return 0;
+  }
   QApplication app(argc, argv);
   FormulaChecks();
   BlockSpacingChecks();
@@ -545,6 +682,11 @@ int main(int argc, char** argv) {
   QDir dir(argv[1]);
   ListingChecks(dir.filePath("1.0.5"));
   MermaidChecks(dir.filePath("mermaid"));
+  MermaidChecks(dir.filePath("1.0.7/classification"));
+  FormattingChecks(dir.filePath("1.0.7/format"));
+#ifdef MARKPAD_MERMAN
+  DiagramChecks(dir.filePath("1.0.7/diagrams"));
+#endif
   DiagnosticChecks(dir.filePath("1.0.6"));
   for (auto file : dir.entryList({"*.md", "*.svg"}, QDir::Files))
     Check(QFile::copy(dir.filePath(file), tmp.filePath(file)), file);

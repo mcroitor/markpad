@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QList>
 #include <QString>
+#include <QUuid>
 
 struct Selection {
   int a = 0, b = 0;
@@ -36,6 +37,14 @@ struct Change {
   Selection old_pos, new_pos;
 };
 
+struct PreparedText {
+  QUuid session;
+  quint64 revision;
+  Text text;
+  Selection pos;
+  bool bom;
+};
+
 QString AtomicWrite(const QString& path, const QByteArray& bytes);
 QByteArray Digest(const QByteArray& bytes);
 bool SameFile(const QString& a, const QString& b);
@@ -54,6 +63,9 @@ class Session {
   QString Load(const QString& file);
   bool ExternalChange() const;
   QString Save(const QString& file, bool with_bom);
+  PreparedText Snapshot() const { return {identity, revision, text, pos, bom}; }
+  QString Commit(const PreparedText& prepared, QString file = {},
+                 bool withBom = false);
   void Edit(Selection range, QString replacement, Selection next);
   void Undo(bool redo = false);
   QString Backup(const QString& directory, bool fallback = false);
@@ -61,6 +73,7 @@ class Session {
   void DiscardBackup();
 
  private:
+  QUuid identity = QUuid::createUuid();
   void Apply(int at, int length, const Text& replacement, Selection next);
   QList<Change> history;
   int step = 0, saved = 0;
