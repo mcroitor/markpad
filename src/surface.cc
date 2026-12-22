@@ -83,6 +83,27 @@ void Surface::paintEvent(QPaintEvent*) {
   p.fillRect(viewport()->rect(), palette().color(QPalette::Mid));
   if (!model.doc) return;
   auto* doc = model.doc.get();
+  const auto& style = prefs.style;
+  const bool dark =
+      style.codeBackground &&
+      (prefs.theme == 2 ||
+       (prefs.theme == 0 && palette().color(QPalette::Base).lightness() < 128));
+  if (model.darkCode != dark) {
+    model.darkCode = dark;
+    const auto colors = style.highlights.Colors(false, dark);
+    for (const auto& code : std::as_const(model.codeBlocks)) {
+      if (!code.colored) continue;
+      for (auto block = code.first; block.isValid(); block = block.next()) {
+        auto formats = block.layout()->formats();
+        for (auto& range : formats)
+          range.format.setForeground(
+              colors.at(range.format.intProperty(QTextFormat::UserProperty)));
+        block.layout()->setFormats(formats);
+        if (block == code.last) break;
+      }
+    }
+    doc->markContentsDirty(0, doc->characterCount());
+  }
   auto* layout = doc->documentLayout();
   auto pageSize = doc->pageSize();
   const int pages = paged ? doc->pageCount() : 1;
@@ -112,11 +133,6 @@ void Surface::paintEvent(QPaintEvent*) {
     ctx.palette.setColor(QPalette::Text, Qt::black);
     ctx.clip = content.intersected(
         p.transform().inverted().mapRect(QRectF(viewport()->rect())));
-    const auto& style = prefs.style;
-    // Some platforms ignore an explicit Qt color scheme override.
-    const bool dark = style.codeBackground &&
-                      (prefs.theme == 2 || (prefs.theme == 0 &&
-                       palette().color(QPalette::Base).lightness() < 128));
     if (style.codeBackground || style.codeBorder) {
       const int gray = dark ? 255 - 235 : 235;
       const int pad = style.codePadding;
@@ -130,7 +146,7 @@ void Surface::paintEvent(QPaintEvent*) {
         if (!box.intersects(ctx.clip)) continue;
         if (style.codeBackground) p.fillRect(box, QColor(gray, gray, gray));
         const int end = code.last.position() + code.last.length() - 1;
-        if (dark && end > code.first.position()) {
+        if (dark && !code.colored && end > code.first.position()) {
           QAbstractTextDocumentLayout::Selection ink;
           ink.cursor = QTextCursor(code.first);
           ink.cursor.setPosition(end, QTextCursor::KeepAnchor);
@@ -149,7 +165,7 @@ void Surface::paintEvent(QPaintEvent*) {
       QAbstractTextDocumentLayout::Selection sel;
       sel.cursor = cursor;
       sel.format.setBackground(QColor("#a7cdf9"));
-      if (dark) sel.format.setForeground(Qt::black);
+      sel.format.setForeground(Qt::black);
       ctx.selections.append(sel);
     } else if (hasFocus())
       ctx.cursorPosition = cursor.position();

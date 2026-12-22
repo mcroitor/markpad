@@ -56,6 +56,101 @@ int main(int argc, char** argv) {
   {
     Window w;
     w.show();
+    w.Start(fixtures.filePath("1.0.5/cpp.md"));
+    auto* editor = w.findChild<QPlainTextEdit*>("source");
+    auto* surface = w.findChild<Surface*>();
+    auto run = [&](QString name) {
+      w.findChild<QAction*>(name)->trigger();
+      app.processEvents();
+    };
+    auto original = editor->toPlainText();
+    auto select = [&](int start, int length) {
+      auto cursor = editor->textCursor();
+      cursor.setPosition(start);
+      cursor.setPosition(start + length, QTextCursor::KeepAnchor);
+      editor->setTextCursor(cursor);
+    };
+    auto keyword = [&](QTextDocument* doc) {
+      auto b = doc->find("return").block();
+      for (const auto& r : b.layout()->formats())
+        if (r.start == 0 && r.length >= 6) return r.format.foreground().color();
+      return QColor();
+    };
+    app.processEvents();
+    listing::Config classic;
+    bool dark = editor->palette().color(QPalette::Base).lightness() < 128;
+    auto ink = classic.Colors(false, dark)[listing::Keyword];
+    Check(keyword(editor->document()) == ink, "source keyword");
+    auto palette = editor->palette();
+    for (bool night : {true, false}) {
+      auto alternate = palette;
+      alternate.setColor(QPalette::Base, night ? Qt::black : Qt::white);
+      editor->setPalette(alternate);
+      app.processEvents();
+      Check(keyword(editor->document()) == classic.Colors(false, night)[listing::Keyword],
+            "source follows background changes");
+    }
+    editor->setPalette(palette);
+    app.processEvents();
+    select(3, 3);
+    editor->insertPlainText("unknown");
+    app.processEvents();
+    Check(keyword(editor->document()) != ink, "language change");
+    run("undo");
+    Check(keyword(editor->document()) == ink, "undo language");
+    run("redo");
+    run("undo");
+    select(0, 0);
+    editor->insertPlainText("`");
+    app.processEvents();
+    Check(keyword(editor->document()) == ink, "longer opening fence");
+    run("undo");
+    select(original.indexOf("return"), 6);
+    for (auto mode : {"mode1", "mode2"}) {
+      run(mode);
+      Check(keyword(surface->model.doc.get()) ==
+                classic.Colors(false, false)[listing::Keyword],
+            "visual keyword");
+      run("copy");
+      Check(app.clipboard()->text() == "return", "copy token without format");
+      surface->insert("break");
+      Check(surface->model.doc->toPlainText().contains("break"),
+            "visual code edit");
+      run("undo");
+      Check(keyword(surface->model.doc.get()) ==
+                classic.Colors(false, false)[listing::Keyword],
+            "visual undo restores keyword");
+      run("mode0");
+      select(original.indexOf("return"), 6);
+    }
+    for (bool accept : {false, true}) {
+      const auto revision = w.Document().revision;
+      QTimer::singleShot(0, &w, [&] {
+        auto* dlg = app.activeModalWidget();
+        dlg->findChild<QPushButton*>("reloadStyles")->click();
+        auto* box = dlg->findChild<QComboBox*>("highlightStyle");
+        box->setCurrentIndex(box->findData("ink"));
+        dlg->findChild<QComboBox*>("highlightOutput")->setCurrentIndex(1);
+        dlg->findChild<QDialogButtonBox*>()
+            ->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)
+            ->click();
+      });
+      run("settings");
+      Preferences restored;
+      restored.Load();
+      Check(restored.style.highlights.id == (accept ? "ink" : "classic") &&
+                restored.style.highlights.mono == accept &&
+                editor->toPlainText() == original &&
+                editor->textCursor().selectedText() == "return" &&
+                !w.findChild<QAction*>("undo")->isEnabled() &&
+                revision == w.Document().revision && !w.Document().Dirty(),
+            "highlight settings preserve selection and history");
+    }
+    QSettings().clear();
+  }
+  {
+    Window w;
+    w.show();
     w.activateWindow();
     app.processEvents();
     auto* source = w.findChild<QPlainTextEdit*>("source");

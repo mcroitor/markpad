@@ -2,9 +2,12 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QFontComboBox>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QKeySequenceEdit>
 #include <QLabel>
@@ -16,6 +19,7 @@
 #include <QStackedWidget>
 #include <QStyleHints>
 #include <QTabWidget>
+#include <QTextEdit>
 #include <QVBoxLayout>
 
 #include "editor.h"
@@ -58,6 +62,10 @@ bool EditorShortcut(const QKeySequence& key) {
 
 void Preferences::Load() {
   QSettings s;
+  style.highlights.enabled = s.value("highlight/enabled", true).toBool();
+  style.highlights.id = s.value("highlight/style", "classic").toString();
+  style.highlights.mono = s.value("highlight/mono", false).toBool();
+  style.highlights.Reload();
   recovery = s.value("recovery", true).toBool();
   wrap = s.value("wrap", true).toBool();
   lines = s.value("lines", true).toBool();
@@ -131,6 +139,9 @@ QStringList Preferences::ResolveShortcuts(
 }
 void Preferences::Store() const {
   QSettings s;
+  s.setValue("highlight/enabled", style.highlights.enabled);
+  s.setValue("highlight/style", style.highlights.id);
+  s.setValue("highlight/mono", style.highlights.mono);
   s.setValue("recovery", recovery);
   s.setValue("interval", interval);
   s.setValue("theme", theme);
@@ -211,6 +222,75 @@ void Window::Settings() {
   choice(general, tr("Language"), {tr("English")}, 0);
   auto* theme = choice(general, tr("Theme"),
                        {tr("System"), tr("Light"), tr("Dark")}, next.theme);
+  auto* highlighting = tab(tr("Code highlighting"));
+  auto& config = next.style.highlights;
+  auto* enabled =
+      toggle(highlighting, tr("Highlight fenced code"), config.enabled);
+  auto* styles = new QComboBox;
+  styles->setObjectName("highlightStyle");
+  highlighting->addRow(tr("Style"), styles);
+  auto* output = choice(highlighting, tr("PDF and print"),
+                        {tr("Color"), tr("Monochrome")}, config.mono);
+  output->setObjectName("highlightOutput");
+  auto* sample = new QTextEdit;
+  sample->setReadOnly(true);
+  sample->setAccessibleName(tr("C++ example"));
+  sample->setFont(next.style.codeBlock);
+  highlighting->addRow(sample);
+  auto* styleFolder = new QPushButton(tr("Open styles folder"));
+  auto* reload = new QPushButton(tr("Reload"));
+  reload->setObjectName("reloadStyles");
+  highlighting->addRow(styleFolder, reload);
+  auto* error = new QLabel;
+  error->setWordWrap(true);
+  error->setTextFormat(Qt::PlainText);
+  error->setTextInteractionFlags(Qt::TextSelectableByMouse |
+                                 Qt::TextSelectableByKeyboard);
+  highlighting->addRow(error);
+  auto preview = [&] {
+    config.id = styles->currentData().toString();
+    sample->clear();
+    auto colors = config.Colors(
+        false, sample->palette().color(QPalette::Base).lightness() < 128);
+    const QString text = "int n = 42; // example\nreturn n;";
+    QTextCursor cursor(sample->document());
+    for (auto t : listing::Lex("cpp", text)) {
+      QTextCharFormat fmt;
+      if (enabled->isChecked()) fmt.setForeground(colors[t.role]);
+      cursor.insertText(text.mid(t.start, t.end - t.start), fmt);
+    }
+  };
+  auto populate = [&] {
+    QSignalBlocker block(styles);
+    styles->clear();
+    for (auto [id, style] : config.styles.asKeyValueRange())
+      styles->addItem(style.name, id);
+    styles->setCurrentIndex(styles->findData(config.id));
+    const auto lexerError = mode ? visual->model.listingError
+                                 : code->property("listingError").toString();
+    if (config.error.isEmpty() && !lexerError.isEmpty()) {
+      const auto name = session.path.isEmpty()
+                            ? tr("Untitled")
+                            : QFileInfo(session.path).fileName();
+      error->setText(name + ": " + lexerError);
+    } else {
+      error->setText(config.error);
+    }
+    preview();
+  };
+  populate();
+  connect(styles, &QComboBox::currentIndexChanged, &dlg, preview);
+  connect(enabled, &QCheckBox::toggled, &dlg, preview);
+  connect(reload, &QPushButton::clicked, &dlg, [&] {
+    config.Reload();
+    populate();
+  });
+  connect(styleFolder, &QPushButton::clicked, &dlg, [&] {
+    auto path = listing::Config::Folder() + "/styles";
+    if (!QDir().mkpath(path) ||
+        !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
+      error->setText(tr("Cannot open %1").arg(path));
+  });
   toggle(general, tr("Save recovery copies"), next.recovery);
   auto* interval = number(next.interval, 1, 86400);
   general->addRow(tr("Interval (seconds)"), interval);
@@ -361,6 +441,7 @@ void Window::Settings() {
       next.keys[it.key()] = key;
     }
     next.theme = theme->currentIndex();
+    config.mono = output->currentIndex() == 1;
     next.interval = interval->value();
     auto& st = next.style;
     st.codePadding = codePadding->value();

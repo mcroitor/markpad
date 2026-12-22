@@ -68,16 +68,27 @@ class Source : public QPlainTextEdit {
 };
 class Highlight : public QSyntaxHighlighter {
  public:
-  explicit Highlight(QTextDocument* d)
-      : QSyntaxHighlighter(static_cast<QObject*>(d)) {
+  Highlight(QPlainTextEdit* source, const listing::Config& settings)
+      : QSyntaxHighlighter(static_cast<QObject*>(source->document())),
+        editor(source),
+        config(settings) {
+    auto* d = source->document();
     connect(d, &QTextDocument::contentsChange, this,
-            [this, d](int, int removed, int added) {
+            [this, d](int at, int removed, int added) {
               if (!removed && !added) return;
-              auto source = d->toPlainText();
-              bool had = !formulas.empty();
-              formulas = source.contains('$') ? FormulaRanges(source)
-                                              : QList<Formula>{};
-              if ((had || !formulas.empty()) && !pending) {
+              const bool hadFormulas = !formulas.empty();
+              auto previous = std::move(lines);
+              Analyze(d->toPlainText());
+              // Qt automatically refreshes the edited block. Request a full
+              // pass only when other lines may also have changed roles.
+              const auto edited = d->findBlock(at).blockNumber();
+              previous.remove(edited);
+              const bool hasLine = lines.contains(edited);
+              auto changed = lines.take(edited);
+              const bool refresh =
+                  hadFormulas || !formulas.empty() || previous != lines;
+              if (hasLine) lines.insert(edited, std::move(changed));
+              if (refresh && !pending) {
                 pending = true;
                 QTimer::singleShot(0, this, [this] {
                   pending = false;
@@ -86,9 +97,57 @@ class Highlight : public QSyntaxHighlighter {
               }
             });
     setDocument(d);
+    Refresh();
+  }
+  void Refresh() {
+    colors = config.Colors(
+        false, editor->palette().color(QPalette::Base).lightness() < 128);
+    if (languages != config.aliases || active != config.enabled)
+      Analyze(document()->toPlainText());
+    rehighlight();
   }
 
  private:
+  QPlainTextEdit* editor;
+  const listing::Config& config;
+  listing::Palette colors;
+  QHash<QString, QString> languages;
+  bool active = false;
+  QHash<int, QList<listing::Token>> lines;
+  void Analyze(const QString& source) {
+    languages = config.aliases;
+    active = config.enabled;
+    lines.clear();
+    editor->setProperty("listingError", QString());
+    if (!source.contains("```") && !source.contains("~~~")) {
+      formulas =
+          source.contains('$') ? FormulaRanges(source) : QList<Formula>{};
+      return;
+    }
+    for (const auto& f : CodeFences(source, config, formulas)) {
+      if (!f.error.isEmpty() &&
+          editor->property("listingError").toString().isEmpty())
+        editor->setProperty("listingError", f.error);
+      auto block = document()->findBlock(f.opening.a);
+      lines[block.blockNumber()];
+      if (f.closed) lines[document()->findBlock(f.closing.a).blockNumber()];
+      auto t = f.tokens.cbegin();
+      for (auto line : f.lines) {
+        block = block.next();
+        if (!block.isValid() || !block.contains(line.source))
+          block = document()->findBlock(line.source);
+        auto& ranges = lines[block.blockNumber()];
+        const int end = line.literal + line.length;
+        while (t != f.tokens.cend() && t->start < end) {
+          int a = qMax(t->start, line.literal), b = qMin(t->end, end);
+          int delta = line.source - line.literal - block.position();
+          if (a < b) ranges.append({a + delta, b + delta, t->role});
+          if (t->end > end) break;
+          ++t;
+        }
+      }
+    }
+  }
   QList<Formula> formulas;
   bool pending = false;
   void highlightBlock(const QString& line) override {
@@ -101,12 +160,12 @@ class Highlight : public QSyntaxHighlighter {
       setFormat(0, line.size(), QColor("#9d68c7"));
       return;
     }
-    bool fenced = previousBlockState() == 1;
-    bool boundary =
-        line.trimmed().startsWith("```") || line.trimmed().startsWith("~~~");
-    setCurrentBlockState(fenced != boundary);
-    if (fenced || boundary) {
+    auto code = lines.constFind(currentBlock().blockNumber());
+    if (code != lines.cend()) {
       setFormat(0, line.size(), QColor("#739585"));
+      for (auto token : code.value())
+        setFormat(token.start, token.end - token.start,
+                  colors[token.role]);
       return;
     }
     static const QList<QRegularExpression> patterns{
@@ -138,7 +197,8 @@ Window::Window() {
   code->setAccessibleName(tr("Markdown source"));
   code->setUndoRedoEnabled(false);
   code->setAcceptDrops(false);
-  new Highlight(code->document());
+  auto* highlighter = new Highlight(code, prefs.style.highlights);
+  refreshHighlight = [highlighter] { highlighter->Refresh(); };
   visual = new Surface;
   visual->viewport()->installEventFilter(this);
   auto* split = new QSplitter(Qt::Horizontal);
@@ -551,6 +611,11 @@ void Window::Update() {
 }
 Input Window::Snapshot(bool paged) const {
   Input input{session.text.body, session.path, prefs.style, allowed};
+  input.darkCode =
+      prefs.style.codeBackground &&
+      (prefs.theme == 2 ||
+       (!prefs.theme &&
+        visual->palette().color(QPalette::Base).lightness() < 128));
   if (!paged) input.width = visual->ContinuousWidth();
   return input;
 }
@@ -647,6 +712,7 @@ void Window::Apply() {
     backup.start(prefs.interval * 1000);
   else
     backup.stop();
+  refreshHighlight();
   Zoom(zoom);
 }
 void Window::Edit(Selection range, QString text, Selection next) {
@@ -782,6 +848,12 @@ void Window::Clipboard(int action) {
   if (!action) Edit(sel, {});
 }
 bool Window::eventFilter(QObject* object, QEvent* e) {
+  if (object == code && e->type() == QEvent::PaletteChange) {
+    QTimer::singleShot(0, this, [this] {
+      refreshHighlight();
+      if (mode) Show(false);
+    });
+  }
   if (!pending.isEmpty() &&
       (e->type() == QEvent::KeyPress || e->type() == QEvent::MouseButtonPress ||
        e->type() == QEvent::InputMethod || e->type() == QEvent::Wheel))

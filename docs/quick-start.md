@@ -59,6 +59,47 @@ The style and size (6–120 pt) belong to your profile, not the Markdown file.
 
 ![The same sum in line and block layouts, in all four styles](formula-styles.png)
 
+## Code highlighting
+
+Choose **Edit → Settings → Code highlighting**. Select Classic (default) or
+Ink, check the example and press OK. The first word after a fence of backticks
+or tildes selects the language. For example:
+
+```cpp
+int n = 42; // answer
+return n;
+```
+
+Supported labels: `cpp`, `c++`, `cxx`, `cc`; `python`, `py`; `bash`, `sh`,
+`shell`; `php`; `sql`; `json`; `javascript`, `js`. Case is ignored. Unknown
+labels give plain text. Inline and indented code keep their usual formatting.
+The editor uses the palette for the background behind the code. PDF and
+printing use the style's **print** colors on white or black text in
+**Monochrome**. Borders and gray backgrounds appear only on screen.
+
+**Open styles folder** opens `modules/highlights/styles` under the Qt user
+configuration folder (normally `%LOCALAPPDATA%\Markpad\Markpad` on Windows,
+`~/.config/Markpad/Markpad` on Linux). The installed examples are in
+`modules/highlights` beside `markpad.exe` or under `share/markpad` on Linux.
+
+1. Copy `styles/classic.json` into your styles folder as `course.json`.
+   Change `id` to `course`, `name` to `Course`, and the `keyword` colors in
+   `light`, `dark`, `print` to `#0047AB`, `#9CCAFF`, `#702020` respectively.
+2. For another C++ label, create a sibling `languages` folder next to
+   `styles`. Save this as `languages/course.json`:
+
+```json
+{"version":1,"id":"course-cpp","lexer":"cpp","aliases":["coursecpp"]}
+```
+
+3. Choose **Reload**, select Course and press OK. Use `coursecpp` as the
+   language label. A profile with the same ID replaces the entire installed
+   profile. Use unique aliases and UTF-8 JSON up to 64 KiB per file.
+
+If Reload reports a file error, the last valid version remains available.
+Correct or remove the file and reload. If the selected style disappears,
+Markpad uses Classic. Cancel discards changes made in the dialog.
+
 ## Save and export
 
 Press **Ctrl+S** to save the Markdown source. To create a PDF, check the paper

@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "id": "classic",
+  "name": "Classic",
+  "light": {
+    "plain": "#232932",
+    "keyword": "#653195",
+    "type": "#005D73",
+    "string": "#185F36",
+    "number": "#934112",
+    "comment": "#505D69",
+    "directive": "#902456",
+    "operator": "#414859",
+    "identifier": "#25334B"
+  },
+  "dark": {
+    "plain": "#E5EAF0",
+    "keyword": "#DCB6FF",
+    "type": "#8BE6F2",
+    "string": "#AFF0BF",
+    "number": "#FFC394",
+    "comment": "#B6C4D1",
+    "directive": "#FFAACB",
+    "operator": "#C8D3E2",
+    "identifier": "#E5EAF0"
+  },
+  "print": {
+    "plain": "#171B20",
+    "keyword": "#46236C",
+    "type": "#004456",
+    "string": "#134929",
+    "number": "#74310E",
+    "comment": "#47505A",
+    "directive": "#6A163D",
+    "operator": "#252A34",
+    "identifier": "#171B20"
+  }
+}

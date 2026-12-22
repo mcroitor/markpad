@@ -92,6 +92,31 @@ ctest --test-dir build/linux-Release --no-tests=error --output-on-failure
 
 В приложении: `Alt+1`, `Alt+2`, `Alt+3` переключают режимы. `Ctrl+M` открывает формулу. `Ctrl+Shift+Enter` вставляет разрыв. `Edit → Settings` — стили, параметры бумаги и клавиши. Восстановление предлагается при запуске без аргументов. Для файлов с недоступной соседней папкой предусмотрено резервное место в профиле.
 
+## Проверка подсветки
+
+Подсветка кода реализована на C++ и Qt. CMake копирует `modules/highlights`
+в каталог сборки; встроенные Classic и псевдонимы доступны также из ресурсов Qt.
+Проверка примеров конфигурации: `python tools/check_examples.py` (jsonschema
+4.18+). CTest `document` проверяет роли для всех примеров `cases.json`.
+Утилита `output_check` запускается отдельно:
+
+```powershell
+$env:MARKPAD_NO_HIGHLIGHT = "1"
+.\build\win-Release\output_check.exe fixtures/1.0.5/pages.md build/plain
+Remove-Item Env:MARKPAD_NO_HIGHLIGHT
+.\build\win-Release\output_check.exe fixtures/1.0.5/pages.md build/color --print
+$env:MARKPAD_MONO = "1"
+.\build\win-Release\output_check.exe fixtures/1.0.5/pages.md build/mono --print
+Remove-Item Env:MARKPAD_MONO
+python tools/check_listing_output.py build/plain build/color build/mono --print
+```
+
+Для сравнения нужен PyMuPDF. Эталон `build/plain` создаётся с отключённой
+подсветкой и тем же межстрочным интервалом в блоках кода. Параметр
+`--print` использует Microsoft Print to PDF. Для проверки только PDF
+уберите его во всех командах. При `MARKPAD_CODE_BENCH=1` программа вместо
+снимков измеряет десять вставок, переход в Paged и создание PDF.
+
 ## Зависимости и права
 
 - Qt 6 — динамические библиотеки по умолчанию, статические для `MARKPAD_STATIC`. Условия зависят от модуля и комплекта (LGPL/GPL либо коммерческая лицензия); проверить уведомления конкретного комплекта перед распространением.

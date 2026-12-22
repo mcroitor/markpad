@@ -205,6 +205,7 @@ class ParsedSource {
   Tree Parse(QList<Formula>& formulas) const {
     auto root = ParseGfm(utf);
     QList<Selection> literalPairs;
+    if (!s.contains('$')) return root;
     Scan(root.get(), formulas, &literalPairs);
     QByteArray masked = utf;
     for (auto range : literalPairs) {
@@ -264,6 +265,83 @@ class ParsedSource {
     return root;
   }
 
+  listing::Fence Fence(Node* node, const listing::Config& config) const {
+    listing::Fence f;
+    const int first = cmark_node_get_start_line(node);
+    auto lineStart = [&](int line) { return offsets[starts[line]]; };
+    auto lineEnd = [&](int line) -> int {
+      return line + 1 < starts.size() ? lineStart(line + 1) - 1 : s.size();
+    };
+    f.opening = {Range(node).a, lineEnd(first - 1)};
+    f.language = QString::fromUtf8(cmark_node_get_fence_info(node)).trimmed();
+    for (int i = 0; i < f.language.size(); ++i) {
+      auto c = f.language[i];
+      if (c.isSpace()) {
+        f.language.truncate(i);
+        break;
+      }
+      if (c >= 'A' && c <= 'Z') f.language[i] = c.toLower();
+    }
+    f.lexer = config.aliases.value(f.language);
+    f.literal = Literal(node);
+    int line = first;
+    for (int p = 0; p < f.literal.size() && line < starts.size(); ++line) {
+      int end = f.literal.indexOf('\n', p);
+      if (end < 0) end = f.literal.size();
+      int len = end - p, pos = lineEnd(line) - len;
+      // The GFM container prefix may change on every line. For partial
+      // tabs leave synthesized indentation outside the mapped suffix.
+      int skip = 0;
+      while (skip < len && f.literal[p + skip] == ' ') ++skip;
+      auto matches = [&](int trim) {
+        return pos + trim >= lineStart(line) &&
+               QStringView(s).mid(pos + trim, len - trim) ==
+                   QStringView(f.literal).mid(p + trim, len - trim);
+      };
+      if (matches(0)) skip = 0;
+      if (matches(skip)) f.lines.append({p + skip, pos + skip, len - skip});
+      p = end + 1;
+    }
+    if (line < starts.size() && cmark_node_get_end_line(node) == line + 1) {
+      int end = lineEnd(line);
+      while (end > lineStart(line) && s[end - 1].isSpace()) --end;
+      int start = end;
+      while (start > lineStart(line) && s[start - 1] == s[f.opening.a]) --start;
+      f.closed = end - start >= 3;
+      if (f.closed) f.closing = {start, end};
+    }
+    if (config.enabled && !f.literal.isEmpty()) {
+      try {
+        f.tokens = listing::Lex(f.lexer, f.literal);
+      } catch (const std::exception& e) {
+        f.error = QString::fromUtf8(e.what());
+      }
+      if (f.tokens.isEmpty()) {
+        if (f.error.isEmpty())
+          f.error = QCoreApplication::translate("Markdown", "Lexer failed");
+        f.error = QString("%1 (%2, line %3)").arg(f.error, f.lexer).arg(first);
+        f.tokens.append({0, int(f.literal.size()), listing::Plain});
+      }
+    }
+    return f;
+  }
+  QList<listing::Fence> Fences(const listing::Config& config,
+                               QList<Formula>& formulas) const {
+    std::lock_guard guard(parser_mutex);
+    auto tree = Parse(formulas);
+    QList<listing::Fence> fences;
+    auto* it = cmark_iter_new(tree.get());
+    while (cmark_iter_next(it) != CMARK_EVENT_DONE) {
+      auto* n = cmark_iter_get_node(it);
+      int length, offset;
+      char marker;
+      if (cmark_node_get_type(n) == CMARK_NODE_CODE_BLOCK &&
+          cmark_node_get_fenced(n, &length, &offset, &marker))
+        fences.append(Fence(n, config));
+    }
+    cmark_iter_free(it);
+    return fences;
+  }
   QList<Formula> Ranges() const {
     std::lock_guard guard(parser_mutex);
     QList<Formula> formulas;
@@ -466,6 +544,7 @@ class ParsedSource {
 class Builder : private ParsedSource {
  public:
   explicit Builder(const Input& input) : ParsedSource(input.source), in(input) {
+    result.darkCode = in.darkCode;
     result.doc = std::make_unique<QTextDocument>();
     auto& doc = *result.doc;
     auto* layout = doc.documentLayout();
@@ -819,7 +898,8 @@ class Builder : private ParsedSource {
     for (auto* n = cmark_node_first_child(node); n; n = cmark_node_next(n)) {
       auto kind = Kind(n);
       auto r = Range(n);
-      if (kind == "item" || kind == "tasklist") {
+      const bool item = kind == "item" || kind == "tasklist";
+      if (item) {
         prefix =
             kind == "tasklist"
                 ? (cmark_gfm_extensions_get_tasklist_item_checked(n) ? "☑ "
@@ -828,7 +908,18 @@ class Builder : private ParsedSource {
                 ? QString::number(number++) + ". "
                 : "• ";
       }
+      auto* next = cmark_node_next(n);
+      const bool joinsList =
+          next && (item || (depth && cmark_node_get_type(next) == CMARK_NODE_LIST));
+      const int before = joinsList ? cur.position() : 0;
       Visit(n, kind, r, fmt);
+      // Adjacent items, including the transition into a nested list, use
+      // line spacing. Keep paragraph spacing within an item and after the list.
+      if (joinsList && cur.position() != before) {
+        auto format = cur.blockFormat();
+        format.setBottomMargin(0);
+        cur.setBlockFormat(format);
+      }
     }
   }
   void Visit(Node* n, QString kind, Selection r, QTextCharFormat fmt) {
@@ -916,16 +1007,52 @@ class Builder : private ParsedSource {
           Pixels(kind == "code_block" ? in.style.codeBlock : in.style.code));
       result.html += kind.endsWith("_block") ? "<pre><code>" : "<code>";
       const auto firstLine = cur.block();
-      if (kind == "code_block" && in.style.codePadding) {
+      if (kind == "code_block") {
         auto format = cur.blockFormat();
+        // Qt copies the paragraph format to every line inserted by TextRun.
+        // Only the last line should separate the listing from the next block.
+        format.setBottomMargin(0);
         format.setLeftMargin(format.leftMargin() + in.style.codePadding);
         format.setRightMargin(in.style.codePadding);
         cur.setBlockFormat(format);
       }
+      const int begin = cur.position();
       TextRun(raw, r, fmt, kind);
-      if (kind == "code_block")
+      if (kind == "code_block") {
+        auto format = cur.blockFormat();
+        format.setBottomMargin(in.style.spacing);
+        cur.setBlockFormat(format);
         result.codeBlocks.append({firstLine, cur.block()});
-      if (fenced && !raw.isEmpty()) result.spans.last().fenced = true;
+      }
+      if (fenced && !raw.isEmpty()) {
+        result.spans.last().fenced = true;
+        const auto& config = in.style.highlights;
+        if (config.enabled && !in.export_html) {
+          const auto fence = Fence(n, config);
+          if (result.listingError.isEmpty()) result.listingError = fence.error;
+          const auto colors = config.Colors(in.paper, in.darkCode);
+          auto token = fence.tokens.cbegin();
+          for (auto block = firstLine; block.isValid(); block = block.next()) {
+            QList<QTextLayout::FormatRange> formats;
+            const int left = block.position() - begin,
+                      right = left + block.length() - 1;
+            while (token != fence.tokens.cend() && token->start < right) {
+              int a = qMax(left, token->start), b = qMin(right, token->end);
+              if (a < b) {
+                QTextCharFormat color;
+                color.setProperty(QTextFormat::UserProperty, int(token->role));
+                color.setForeground(colors[token->role]);
+                formats.append({a - left, b - a, color});
+              }
+              if (token->end > right) break;
+              ++token;
+            }
+            block.layout()->setFormats(formats);
+            if (block == cur.block()) break;
+          }
+          result.codeBlocks.last().colored = true;
+        }
+      }
       result.html += kind.endsWith("_block") ? "</code></pre>" : "</code>";
       return;
     } else if (kind == "thematic_break") {
@@ -997,6 +1124,12 @@ Style::Style() {
     fonts[i].setPointSize(sizes[i]);
     fonts[i].setBold(i > 0);
   }
+}
+QList<listing::Fence> CodeFences(const QString& source,
+                                 const listing::Config& config,
+                                 QList<Formula>& formulas) {
+  formulas.clear();
+  return ParsedSource(source).Fences(config, formulas);
 }
 QList<Formula> FormulaRanges(const QString& source) {
   return ParsedSource(source).Ranges();

@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "id": "ink",
+  "name": "Ink",
+  "light": {
+    "plain": "#1E2936",
+    "keyword": "#053A72",
+    "type": "#6A273A",
+    "string": "#30552E",
+    "number": "#642D67",
+    "comment": "#555E64",
+    "directive": "#7F3517",
+    "operator": "#28313B",
+    "identifier": "#1E2936"
+  },
+  "dark": {
+    "plain": "#F1F3F5",
+    "keyword": "#9DCBFF",
+    "type": "#FFABB5",
+    "string": "#CDE9B6",
+    "number": "#EFB7FF",
+    "comment": "#B6C5CC",
+    "directive": "#FFC6A3",
+    "operator": "#D2DBE4",
+    "identifier": "#F1F3F5"
+  },
+  "print": {
+    "plain": "#161616",
+    "keyword": "#000000",
+    "type": "#222222",
+    "string": "#333333",
+    "number": "#242424",
+    "comment": "#505050",
+    "directive": "#181818",
+    "operator": "#202020",
+    "identifier": "#161616"
+  }
+}
