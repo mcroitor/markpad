@@ -121,10 +121,11 @@ class DiagnosticsPanel final : public QDockWidget {
 void Window::SetupDiagnostics(QMenu* view) {
   auto* panel = new DiagnosticsPanel(this, [this](Selection range) {
     Flush();
-    if (mode) Mode(0);
+    SetLayout(EnsureMarkdown(layoutState));
     session.pos = range;
     Select();
     code->centerCursor();
+    Scroll(true);
     code->setFocus();
     Update();
   });

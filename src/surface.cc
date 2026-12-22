@@ -2,10 +2,12 @@
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QPainter>
+#include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QTextBlock>
 #include <QTextDocumentFragment>
 #include <QToolTip>
+#include <algorithm>
 #include <limits>
 
 #include "editor.h"
@@ -30,9 +32,13 @@ Selection Surface::Selected() const {
 void Surface::Set(Rendered data, Selection pos) {
   cursor = QTextCursor();
   model = std::move(data);
+  if (!model.doc) {
+    viewport()->update();
+    return;
+  }
   cursor = QTextCursor(model.doc.get());
   ResizeScroll();
-  Select(pos);
+  if (!readOnly) Select(pos);
 }
 void Surface::Select(Selection pos) {
   if (!model.doc) return;
@@ -167,7 +173,7 @@ void Surface::paintEvent(QPaintEvent*) {
       sel.format.setBackground(QColor("#a7cdf9"));
       sel.format.setForeground(Qt::black);
       ctx.selections.append(sel);
-    } else if (hasFocus())
+    } else if (hasFocus() && !readOnly)
       ctx.cursorPosition = cursor.position();
     layout->draw(&p, ctx);
     if (std::any_of(prefs.marks.begin(), prefs.marks.end(),
@@ -303,6 +309,64 @@ int Surface::Hit(QPointF point, Qt::HitTestAccuracy accuracy) const {
   }
   return hit;
 }
+int Surface::TopSource() const {
+  if (!model.doc || !verticalScrollBar()->value()) return 0;
+  int hit = Hit({0, 0});
+  auto block = model.doc->findBlock(hit);
+  // FuzzyHit in a page gap or below a forced break can choose the last
+  // line on the preceding sheet. Advance to the first visible line.
+  while (block.isValid()) {
+    auto rect = model.doc->documentLayout()->blockBoundingRect(block);
+    auto* layout = block.layout();
+    for (int i = 0; i < layout->lineCount(); ++i) {
+      auto line = layout->lineAt(i);
+      double y = rect.y() + line.y();
+      int page = paged ? int(y / model.doc->pageSize().height()) : 0;
+      if (Origin(page).y() + (y + line.height()) * zoom <= 0) continue;
+      int at = block.position() + line.textStart();
+      for (const auto& code : model.codeBlocks) {
+        if (code.sourceLines.isEmpty() || at < code.first.position() ||
+            at > code.last.position() + code.last.length() - 1)
+          continue;
+        for (const auto& map : code.sourceLines) {
+          int offset = at - code.first.position() - map.literal;
+          if (offset <= map.length) return map.source + qMax(0, offset);
+        }
+      }
+      return model.ToSource(at);
+    }
+    block = block.next();
+  }
+  return model.ToSource(hit);
+}
+void Surface::ScrollToSource(int position) {
+  if (!model.doc) return;
+  auto* bar = verticalScrollBar();
+  if (position <= 0) return bar->setValue(0);
+  int at = model.ToView(position);
+  // Container prefixes make the whole span non-direct. Its literal still
+  // has exact per-line coordinates for navigation, independent of editing.
+  for (const auto& code : model.codeBlocks) {
+    if (code.sourceLines.isEmpty()) continue;
+    auto line = std::lower_bound(
+        code.sourceLines.cbegin(), code.sourceLines.cend(), position,
+        [](const listing::Line& l, int p) { return l.source + l.length < p; });
+    if (line != code.sourceLines.cend() &&
+        (line != code.sourceLines.cbegin() || position >= line->source)) {
+      at = code.first.position() + line->literal +
+           qMax(0, position - line->source);
+      break;
+    }
+  }
+  auto block = model.doc->findBlock(at);
+  if (!block.isValid()) return;
+  auto rect = model.doc->documentLayout()->blockBoundingRect(block);
+  auto line = block.layout()->lineForTextPosition(at - block.position());
+  if (!line.isValid()) return;
+  double y = rect.y() + line.y();
+  int page = paged ? int(y / model.doc->pageSize().height()) : 0;
+  bar->setValue(bar->value() + qCeil(Origin(page).y() + y * zoom));
+}
 QRectF Surface::Caret() const {
   if (cursor.isNull()) return {};
   auto block = cursor.block();
@@ -328,11 +392,13 @@ void Surface::Reveal() {
 }
 void Surface::resizeEvent(QResizeEvent* e) {
   QAbstractScrollArea::resizeEvent(e);
+  // Clamping to a new scrollbar range is not a user scroll.
+  QScopedValueRollback guard(resizing, true);
   ResizeScroll();
   if (!paged && reflow) reflow();
 }
 void Surface::mousePressEvent(QMouseEvent* e) {
-  if (e->button() != Qt::LeftButton) return;
+  if (!model.doc || e->button() != Qt::LeftButton) return;
   cursor.setPosition(Hit(e->position()), e->modifiers() & Qt::ShiftModifier
                                              ? QTextCursor::KeepAnchor
                                              : QTextCursor::MoveAnchor);
@@ -340,7 +406,7 @@ void Surface::mousePressEvent(QMouseEvent* e) {
   Reveal();
 }
 void Surface::mouseMoveEvent(QMouseEvent* e) {
-  if (e->buttons() & Qt::LeftButton) {
+  if (model.doc && e->buttons() & Qt::LeftButton) {
     cursor.setPosition(Hit(e->position()), QTextCursor::KeepAnchor);
     moved();
     Reveal();
@@ -357,7 +423,7 @@ void Surface::mouseDoubleClickEvent(QMouseEvent* e) {
     const int source = span.source.a;
     cursor.setPosition(span.visual.a);
     moved();
-    activate(source);
+    if (!readOnly) activate(source);
     return;
   }
   cursor.setPosition(at < 0 ? Hit(e->position()) : at);
@@ -366,6 +432,21 @@ void Surface::mouseDoubleClickEvent(QMouseEvent* e) {
   Reveal();
 }
 void Surface::keyPressEvent(QKeyEvent* e) {
+  if (!model.doc) return;
+  if (readOnly &&
+      !(e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier)) &&
+      (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down)) {
+    auto* bar = verticalScrollBar();
+    int direction = e->key() == Qt::Key_Up ? -1 : 1;
+    bar->setValue(bar->value() + direction * fontMetrics().lineSpacing());
+    return;
+  }
+  if (readOnly && e->matches(QKeySequence::SelectAll)) {
+    cursor.select(QTextCursor::Document);
+    moved();
+    viewport()->update();
+    return;
+  }
   auto keep = e->modifiers() & Qt::ShiftModifier ? QTextCursor::KeepAnchor
                                                  : QTextCursor::MoveAnchor;
   bool ctrl = e->modifiers() & Qt::ControlModifier;
@@ -391,6 +472,12 @@ void Surface::keyPressEvent(QKeyEvent* e) {
       break;
     case Qt::Key_PageDown:
     case Qt::Key_PageUp: {
+      if (readOnly && keep == QTextCursor::MoveAnchor) {
+        verticalScrollBar()->triggerAction(
+            e->key() == Qt::Key_PageUp ? QAbstractSlider::SliderPageStepSub
+                                       : QAbstractSlider::SliderPageStepAdd);
+        return;
+      }
       auto point =
           Caret().center() + QPointF(0, (e->key() == Qt::Key_PageUp ? -1 : 1) *
                                             viewport()->height());
@@ -399,6 +486,7 @@ void Surface::keyPressEvent(QKeyEvent* e) {
     }
     case Qt::Key_Backspace:
     case Qt::Key_Delete:
+      if (readOnly) return;
       if (!cursor.hasSelection() &&
           !cursor.movePosition(e->key() == Qt::Key_Delete
                                    ? QTextCursor::NextCharacter
@@ -410,13 +498,13 @@ void Surface::keyPressEvent(QKeyEvent* e) {
       return;
     case Qt::Key_Return:
     case Qt::Key_Enter:
-      activate(model.ToSource(cursor.position()));
+      if (!readOnly) activate(model.ToSource(cursor.position()));
       return;
     default:
       if (e->matches(QKeySequence::SelectAll))
         cursor.select(QTextCursor::Document);
       else if (!e->text().isEmpty() && e->text()[0].isPrint()) {
-        insert(e->text());
+        if (!readOnly) insert(e->text());
         return;
       } else {
         QAbstractScrollArea::keyPressEvent(e);
@@ -428,7 +516,7 @@ void Surface::keyPressEvent(QKeyEvent* e) {
   Reveal();
 }
 void Surface::inputMethodEvent(QInputMethodEvent* e) {
-  if (!e->commitString().isEmpty()) insert(e->commitString());
+  if (!readOnly && !e->commitString().isEmpty()) insert(e->commitString());
   e->accept();
 }
 QVariant Surface::inputMethodQuery(Qt::InputMethodQuery q) const {

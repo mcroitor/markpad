@@ -102,11 +102,11 @@ void Window::ResetFind() {
 }
 
 void Window::OpenFind(bool replace) {
-  if (mode) {
+  if (!SourceVisible(layoutState)) {
     if (!Confirm(tr("Search the Markdown source, including markup and link "
-                    "addresses? This switches to Markdown mode.")))
+                    "addresses? This opens Markdown beside the preview.")))
       return;
-    Mode(0);
+    SetLayout(EnsureMarkdown(layoutState));
   }
   search_start = session.pos.start();
   const int length = session.pos.end() - search_start;
@@ -146,9 +146,10 @@ void Window::UpdateMatches() {
 
 void Window::Navigate(int direction) {
   if (direction && query->text().isEmpty()) return OpenFind(false);
-  if (mode) {
-    if (!Confirm(tr("Switch to Markdown mode to continue searching?"))) return;
-    Mode(0);
+  if (!SourceVisible(layoutState)) {
+    if (!Confirm(tr("Open Markdown beside the preview to continue searching?")))
+      return;
+    SetLayout(EnsureMarkdown(layoutState));
   }
   UpdateMatches();
   if (matches.isEmpty()) return;
@@ -168,7 +169,7 @@ void Window::Navigate(int direction) {
 }
 
 void Window::Replace(bool all) {
-  if (mode || find_bar->isHidden()) return;
+  if (!SourceVisible(layoutState) || find_bar->isHidden()) return;
   UpdateMatches();
   if (matches.isEmpty()) return;
   if (!all && current_match < 0) return Navigate(1);

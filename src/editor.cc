@@ -1,6 +1,7 @@
 #include "editor.h"
 
-#include <QActionGroup>
+#include <QAbstractTextDocumentLayout>
+#include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QFileInfo>
@@ -12,14 +13,15 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QRegularExpression>
+#include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QSplitter>
-#include <QStackedWidget>
 #include <QStatusBar>
 #include <QStyleHints>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
 #include <QTextBrowser>
+#include <QTextDocumentFragment>
 #include <QTextTable>
 #include <QToolBar>
 #include <QToolButton>
@@ -191,7 +193,6 @@ constexpr auto mime_name = "application/x-markpad-markdown-v1";
 Window::Window() {
   prefs.Load();
   resize(1140, 780);
-  stack = new QStackedWidget;
   code = new Source;
   code->setObjectName("source");
   code->setAccessibleName(tr("Markdown source"));
@@ -202,9 +203,7 @@ Window::Window() {
   visual = new Surface;
   visual->viewport()->installEventFilter(this);
   auto* split = new QSplitter(Qt::Horizontal);
-  split->setFocusProxy(code);
   split->setChildrenCollapsible(false);
-  split->addWidget(code);
   outline = new QTreeWidget;
   outline->setObjectName("documentTree");
   outline->setHeaderLabel(tr("Document Tree"));
@@ -215,16 +214,33 @@ Window::Window() {
   outline->setIconSize({16, 16});
   outline->setTextElideMode(Qt::ElideRight);
   split->addWidget(outline);
-  split->setStretchFactor(0, 1);
-  split->setStretchFactor(1, 0);
-  split->setSizes({860, 280});
-  stack->addWidget(split);
-  stack->addWidget(visual);
+  panes = new QSplitter(Qt::Horizontal);
+  panes->setObjectName("editors");
+  panes->setChildrenCollapsible(false);
+  panes->addWidget(code);
+  auto* right = new QWidget;
+  auto* column = new QVBoxLayout(right);
+  column->setContentsMargins(0, 0, 0, 0);
+  previewLabel = new QLabel(tr("Preview · read only"));
+  previewLabel->setAlignment(Qt::AlignCenter);
+  previewLabel->setTextFormat(Qt::PlainText);
+  column->addWidget(previewLabel);
+  column->addWidget(visual, 1);
+  panes->addWidget(right);
+  right->hide();
+  split->addWidget(panes);
+  split->setStretchFactor(1, 1);
+  split->setSizes({240, 900});
+  connect(panes, &QSplitter::splitterMoved, this, [this] {
+    const auto sizes = panes->sizes();
+    if (sizes[0] && sizes[1])
+      ratio = qBound(1, qRound(1000. * sizes[0] / (sizes[0] + sizes[1])), 999);
+  });
   auto* central = new QWidget;
   auto* layout = new QVBoxLayout(central);
   layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(0);
-  layout->addWidget(stack, 1);
+  layout->addWidget(split, 1);
   setCentralWidget(central);
   stats = new QLabel;
   status = new QLabel;
@@ -233,10 +249,22 @@ Window::Window() {
   statusBar()->addPermanentWidget(stats);
   resize_timer.setSingleShot(true);
   connect(&resize_timer, &QTimer::timeout, this, [this] {
-    if (mode == 1) Show();
+    if (VisualVisible(layoutState) && !IsPaged(layoutState) &&
+        !refresh.isActive())
+      RefreshVisual();
+  });
+  for (auto* timer : {&refresh, &deadline}) {
+    timer->setSingleShot(true);
+    connect(timer, &QTimer::timeout, this, &Window::RefreshVisual);
+  }
+  connect(code->verticalScrollBar(), &QScrollBar::valueChanged, this,
+          [this] { Scroll(true); });
+  connect(visual->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] {
+    if (!visual->resizing) Scroll(false);
   });
   visual->reflow = [this] { resize_timer.start(80); };
   visual->moved = [this] {
+    if (visual->readOnly) return UpdateCommands();
     if (!syncing) {
       session.pos = visual->model.Range(visual->Selected());
       Update();
@@ -246,16 +274,21 @@ Window::Window() {
   visual->activate = [this](int pos) { Activate(pos); };
   connect(code->document(), &QTextDocument::contentsChange, this,
           [this](int at, int removed, int added) {
-            if (syncing || mode) return;
+            if (syncing || !SourceVisible(layoutState)) return;
             QString text = code->toPlainText().mid(at, added);
             int end = at + text.size();
             session.Edit(
                 {at, qMin(int(session.text.body.size()), at + removed)}, text,
                 {end, end});
+            if (Paired(layoutState)) {
+              previewLeading = false;
+              refresh.start(180);
+              if (!deadline.isActive()) deadline.start(800);
+            }
             Update();
           });
   auto remember = [this] {
-    if (!syncing && !mode) {
+    if (!syncing && SourceVisible(layoutState)) {
       session.pos = {code->textCursor().anchor(),
                      code->textCursor().position()};
       Update();
@@ -265,7 +298,8 @@ Window::Window() {
   connect(code, &QPlainTextEdit::cursorPositionChanged, this, remember);
   connect(&backup, &QTimer::timeout, this, &Window::Recovery);
   Setup();
-  actions["mode0"]->setChecked(true);
+  connect(qApp, &QApplication::focusChanged, this,
+          [this] { UpdateCommands(); });
   commit.setSingleShot(true);
   connect(&commit, &QTimer::timeout, this, &Window::Flush);
   for (auto* widget :
@@ -276,15 +310,32 @@ Window::Window() {
                     "formula", "break"})
       widget->addAction(actions[id]);
   }
+  bool valid = false;
+  int state =
+      store.value("workspace/layout", store.value("mode", 0)).toInt(&valid);
+  ratio = store.value("workspace/ratio", 500).toInt();
+  QString linked = store.value("workspace/sync", true).toString();
+  if (!valid || state < 0 || state > int(Layout::MP) || ratio <= 0 ||
+      ratio >= 1000 || (linked != "true" && linked != "false")) {
+    state = 0;
+    ratio = 500;
+    linked = "true";
+  }
+  actions["syncScroll"]->setChecked(linked == "true");
   Apply();
-  Show();
+  SetLayout(Layout(state));
+}
+Window::~Window() {
+  // QMainWindow may move focus while destroying the child editors, after
+  // our action lists have already been destroyed.
+  disconnect(qApp, &QApplication::focusChanged, this, nullptr);
 }
 void Window::Start(QString path) {
   if (!path.isEmpty())
     File(false, path);
   else
     Recover();
-  code->setFocus();
+  FocusEditor();
 }
 QAction* Window::Add(QMenu* menu, QString id, QString title, QKeySequence key,
                      std::function<void()> fn, bool toolbar) {
@@ -294,7 +345,9 @@ QAction* Window::Add(QMenu* menu, QString id, QString title, QKeySequence key,
   a->setToolTip(title);
   actions.insert(id, a);
   defaults.insert(id, key);
-  connect(a, &QAction::triggered, this, [this, fn] {
+  connect(a, &QAction::triggered, this, [this, a, fn] {
+    if (visual->readOnly && focusWidget() == visual && mutations.contains(a))
+      return;
     Flush();
     fn();
   });
@@ -337,6 +390,7 @@ void Window::Setup() {
   Add(
       edit, "undo", tr("Undo"), QKeySequence::Undo,
       [this] {
+        if (Paired(layoutState)) code->setFocus();
         session.Undo();
         Show();
       },
@@ -344,6 +398,7 @@ void Window::Setup() {
   Add(
       edit, "redo", tr("Redo"), QKeySequence::Redo,
       [this] {
+        if (Paired(layoutState)) code->setFocus();
         session.Undo(true);
         Show();
       },
@@ -407,9 +462,14 @@ void Window::Setup() {
   Add(math, "display", tr("Display"), {},
       [this] { Equation(session.pos.start(), true); });
   command("break", tr("Page Break"), "Ctrl+Shift+Return");
+  mutations = format->findChildren<QAction*>();
+  mutations << actions["paste"] << actions["cut"];
   auto* view = menuBar()->addMenu(tr("&View"));
   SetupOutline(view);
   SetupDiagnostics(view);
+  Add(view, "syncScroll", tr("Synchronized scrolling"), {}, [this] {
+    Scroll(true);
+  })->setCheckable(true);
   Add(view, "full", tr("Full Screen"), QKeySequence("F11"),
       [this] { isFullScreen() ? showNormal() : showFullScreen(); });
   auto* zoomMenu = view->addMenu(tr("Zoom"));
@@ -430,15 +490,14 @@ void Window::Setup() {
   modeBar->setStyleSheet(
       "QToolButton:checked { background: palette(highlight); "
       "border: 1px solid palette(highlight); border-radius: 4px; }");
-  auto* group = new QActionGroup(modeBar);
   const QStringList labels{tr("Markdown"), tr("WYSIWYG (Continuous layout)"),
                            tr("WYSIWYG (Page layout)")};
   for (int i = 0; i < 3; ++i) {
-    auto* action = Add(modes, "mode" + QString::number(i), labels[i],
-                       QKeySequence("Alt+" + QString::number(i + 1)),
-                       [this, i] { Mode(i); });
+    auto* action =
+        Add(modes, "mode" + QString::number(i), labels[i],
+            QKeySequence("Alt+" + QString::number(i + 1)),
+            [this, i] { SetLayout(Toggle(layoutState, ViewAction(i))); });
     action->setCheckable(true);
-    group->addAction(action);
     modeBar->addAction(action);
   }
   for (auto* bar : {tools, modeBar}) {
@@ -494,18 +553,21 @@ void Window::SetupOutline(QMenu* view) {
   outline_timer.setInterval(140);
   connect(&outline_timer, &QTimer::timeout, this, &Window::RefreshOutline);
   connect(code, &QPlainTextEdit::textChanged, this, [this] {
-    if (!syncing && !mode && actions["outline"]->isChecked()) {
+    if (!syncing && SourceVisible(layoutState) &&
+        actions["outline"]->isChecked()) {
       // Disable stale offsets until the new source has been parsed.
       outline->setEnabled(false);
       outline_timer.start();
     }
   });
   auto jump = [this](QTreeWidgetItem* item) {
-    if (mode || !item || outline_timer.isActive()) return;
+    if (!SourceVisible(layoutState) || !item || outline_timer.isActive())
+      return;
     auto cursor = code->textCursor();
     cursor.setPosition(item->data(0, Qt::UserRole).toInt());
     code->setTextCursor(cursor);
     code->centerCursor();
+    Scroll(true);
     code->setFocus();
   };
   connect(outline, &QTreeWidget::itemClicked, this, jump);
@@ -515,7 +577,7 @@ void Window::SetupOutline(QMenu* view) {
 void Window::RefreshOutline() {
   outline_timer.stop();
   outline->setEnabled(true);
-  if (mode || !actions["outline"]->isChecked()) return;
+  if (!SourceVisible(layoutState) || !actions["outline"]->isChecked()) return;
   const auto entries = DocumentOutline(session.text.body);
   int scroll = outline->verticalScrollBar()->value();
   QSet<QString> collapsed;
@@ -578,8 +640,7 @@ void Window::Update() {
                  (session.Dirty() ? " *" : "") + " — Markpad");
   actions["undo"]->setEnabled(session.CanUndo());
   actions["redo"]->setEnabled(session.CanRedo());
-  for (auto key : {"cut", "copy"})
-    actions[key]->setEnabled(session.pos.a != session.pos.b);
+  UpdateCommands();
   if (counted != session.revision) {
     counted = session.revision;
     emit documentRevisionChanged();
@@ -602,7 +663,7 @@ void Window::Update() {
              (lines == 0 ? tr("1 line") : tr("%1 lines").arg(lines + 1));
   }
   QString text = totals;
-  if (mode == 2 && visual->model.doc) {
+  if (IsPaged(layoutState) && visual->model.doc) {
     auto pages = visual->model.doc->pageCount();
     text += pages == 1 ? tr("   1 page") : tr("   %1 pages").arg(pages);
   }
@@ -621,34 +682,118 @@ Input Window::Snapshot(bool paged) const {
   if (!paged) input.width = visual->ContinuousWidth();
   return input;
 }
+void Window::UpdateCommands() {
+  const bool preview = visual->readOnly && focusWidget() == visual;
+  for (auto* action : mutations) action->setEnabled(!preview);
+  actions["cut"]->setEnabled(!preview && session.pos.a != session.pos.b);
+  actions["copy"]->setEnabled(preview ? visual->cursor.hasSelection()
+                                      : session.pos.a != session.pos.b);
+}
+void Window::Scroll(bool fromSource) {
+  if (syncing || scrolling || !Paired(layoutState) ||
+      !actions["syncScroll"]->isChecked())
+    return;
+  previewLeading = !fromSource;
+  if (!visual->model.doc || displayed != session.revision) return;
+  QScopedValueRollback lock(scrolling, true);
+  if (fromSource) {
+    visual->ScrollToSource(code->cursorForPosition({0, 0}).position());
+  } else {
+    auto* doc = code->document();
+    int pos = qBound(0, visual->TopSource(), doc->characterCount() - 1);
+    auto block = doc->findBlock(pos);
+    doc->documentLayout()->blockBoundingRect(block);
+    auto line = block.layout()->lineForTextPosition(pos - block.position());
+    code->verticalScrollBar()->setValue(
+        block.firstLineNumber() + (line.isValid() ? line.lineNumber() : 0));
+  }
+}
+// Preserve an independent preview anchor across an insertion or replacement.
+static int Relocate(int at, QStringView before, QStringView after) {
+  if (before == after || !at) return at;
+  int prefix = 0;
+  while (prefix < at && prefix < before.size() && prefix < after.size() &&
+         before[prefix] == after[prefix])
+    ++prefix;
+  if (prefix == at) return at;
+  int a = before.size(), b = after.size();
+  while (a > at && b > prefix && before[a - 1] == after[b - 1]) {
+    --a;
+    --b;
+  }
+  return a == at ? b : prefix;
+}
+void Window::RefreshVisual() {
+  refresh.stop();
+  deadline.stop();
+  resize_timer.stop();
+  if (!VisualVisible(layoutState)) return;
+  const bool paired = Paired(layoutState);
+  const bool linked = paired && actions["syncScroll"]->isChecked();
+  const bool followRight = linked && previewLeading;
+  const bool fresh = counted == ~quint64(0);
+  int anchor = 0;
+  if (paired && !fresh) {
+    anchor =
+        linked && !followRight
+            ? code->cursorForPosition({0, 0}).position()
+            : Relocate(visual->TopSource(), displayedText, session.text.body);
+  }
+  // Only timers are queued. Snapshot, layout and installation run together
+  // on the GUI thread, so no old document or geometry can finish later.
+  scrolling = true;
+  visual->paged = IsPaged(layoutState);
+  visual->prefs = prefs;
+  visual->zoom = zoom / 75.;
+  auto data = Render(Snapshot(visual->paged));
+  status->clear();
+  status->setToolTip(data.warnings.join("\n").toHtmlEscaped());
+  if (!data.error.isEmpty() || !data.doc) {
+    auto error = data.error.isEmpty() ? tr("Layout failed") : data.error;
+    visual->Set({}, {});
+    scrolling = false;
+    if (!paired) SetLayout(Layout::M);
+    previewLabel->setText(tr("Preview unavailable: %1").arg(error));
+    status->setText(error);
+    return;
+  }
+  if (!data.warnings.isEmpty())
+    status->setText(tr("%1 warnings: %2")
+                        .arg(data.warnings.size())
+                        .arg(data.warnings.first()));
+  previewLabel->setText(tr("Preview · read only"));
+  visual->Set(std::move(data), session.pos);
+  displayed = session.revision;
+  displayedText = session.text.body;
+  if (paired) visual->ScrollToSource(anchor);
+  scrolling = false;
+  if (followRight) Scroll(false);
+  if (!syncing) Update();
+}
 void Window::Show(bool source_changed) {
   Flush();
   syncing = true;
   status->clear();
-  if (!mode) {
+  if (counted == ~quint64(0)) {
+    visual->Set({}, {});
+    displayedText.clear();
+    displayed = ~quint64(0);
+    visual->horizontalScrollBar()->setValue(0);
+    visual->verticalScrollBar()->setValue(0);
+  }
+  if (SourceVisible(layoutState)) {
     if (source_changed && code->toPlainText() != session.text.body)
       code->setPlainText(session.text.body);
     RefreshOutline();
-    Select();
-  } else {
-    visual->paged = mode == 2;
-    visual->prefs = prefs;
-    visual->zoom = zoom / 75.;
-    auto data = Render(Snapshot(mode == 2));
-    if (!data.error.isEmpty())
-      status->setText(data.error);
-    else if (!data.warnings.isEmpty())
-      status->setText(tr("%1 warnings: %2")
-                          .arg(data.warnings.size())
-                          .arg(data.warnings.first()));
-    status->setToolTip(data.warnings.join("\n").toHtmlEscaped());
-    visual->Set(std::move(data), session.pos);
+    if (source_changed) Select();
   }
+  previewLeading = false;
+  RefreshVisual();
   syncing = false;
   Update();
 }
 void Window::Select() {
-  if (mode) {
+  if (VisualEditable(layoutState)) {
     visual->Select(session.pos);
     return;
   }
@@ -658,18 +803,44 @@ void Window::Select() {
   code->setTextCursor(cursor);
   code->ensureCursorVisible();
 }
-void Window::Mode(int n) {
-  if (n) find_bar->hide();
-  // Showing the splitter may reformat the still-hidden source document.
-  // Ignore its notifications until Show has installed the current revision.
+void Window::FocusEditor() {
+  if (SourceVisible(layoutState))
+    code->setFocus();
+  else
+    visual->setFocus();
+}
+void Window::SetLayout(Layout next) {
+  const bool source = SourceVisible(next), pair = Paired(next);
+  actions["mode0"]->setChecked(source);
+  actions["mode1"]->setChecked(VisualVisible(next) && !IsPaged(next));
+  actions["mode2"]->setChecked(IsPaged(next));
+  if (layoutReady && next == layoutState) return;
+  layoutReady = true;
+  Flush();
+  const bool keepSource = source && SourceVisible(layoutState);
+  QWidget* findFocus = keepSource && find_bar->isAncestorOf(focusWidget())
+                           ? focusWidget()
+                           : nullptr;
+  if (!source) find_bar->hide();
   syncing = true;
-  mode = n;
-  actions["outline"]->setEnabled(!mode);
-  for (int i = 0; i < 3; ++i)
-    actions["mode" + QString::number(i)]->setChecked(n == i);
-  stack->setCurrentIndex(n ? 1 : 0);
-  Show();
-  stack->currentWidget()->setFocus();
+  layoutState = next;
+  actions["outline"]->setEnabled(source);
+  outline->setVisible(source && actions["outline"]->isChecked());
+  actions["syncScroll"]->setEnabled(pair);
+  visual->readOnly = pair;
+  visual->setAttribute(Qt::WA_InputMethodEnabled, !pair);
+  visual->setAccessibleName(pair ? tr("Preview · read only")
+                                 : tr("Formatted document"));
+  previewLabel->setVisible(pair);
+  code->setVisible(source);
+  panes->widget(1)->setVisible(VisualVisible(next));
+  if (pair) panes->setSizes({ratio, 1000 - ratio});
+  Show(!keepSource);
+  if (findFocus)
+    findFocus->setFocus();
+  else
+    FocusEditor();
+  UpdateCommands();
 }
 void Window::Zoom(int n) {
   zoom = qBound(30, n, 300);
@@ -677,7 +848,7 @@ void Window::Zoom(int n) {
   f.setPointSizeF(f.pointSizeF() * zoom / 100.);
   code->setFont(f);
   static_cast<Source*>(code)->GutterSize(prefs.lines);
-  if (mode == 2) {
+  if (layoutState == Layout::P) {
     visual->zoom = zoom / 75.;
     visual->ResizeScroll();
     visual->Reveal();
@@ -727,12 +898,12 @@ void Window::Edit(Selection range, QString text, Selection next) {
 }
 void Window::Insert(QString text, bool external) {
   Flush();
-  if (mode) {
+  if (VisualEditable(layoutState)) {
     auto v = visual->Selected();
     if (!visual->model.Editable(v)) {
       if (Confirm(tr("This range cannot be edited without changing its markup. "
                      "Open it in Markdown?")))
-        Mode(0);
+        SetLayout(EnsureMarkdown(layoutState));
       return;
     }
     const auto& spans = visual->model.spans;
@@ -748,7 +919,7 @@ void Window::Insert(QString text, bool external) {
           code_span->WouldCloseFence(session.text.body, session.pos, text)) {
         if (Confirm(tr(
                 "This input can close a code delimiter. Edit it in Markdown?")))
-          Mode(0);
+          SetLayout(EnsureMarkdown(layoutState));
         return;
       }
     } else if (text == "\n")
@@ -786,7 +957,8 @@ void Window::Insert(QString text, bool external) {
           shift(f.body, p);
         }
         pending = text;
-        if (mode == 2 && s.size() > 50000 && !visual->cursor.currentTable()) {
+        if (IsPaged(layoutState) && s.size() > 50000 &&
+            !visual->cursor.currentTable()) {
           visual->PreviewInsertion(text);
           commit.start(0);
         } else
@@ -808,6 +980,11 @@ void Window::Flush() {
 }
 void Window::Clipboard(int action) {
   auto* board = QApplication::clipboard();
+  if (visual->readOnly && focusWidget() == visual) {
+    if (action == 1 && visual->cursor.hasSelection())
+      board->setText(visual->cursor.selection().toPlainText());
+    return;
+  }
   if (action == 2) {
     auto* mime = board->mimeData();
     if (!mime) return;
@@ -818,22 +995,23 @@ void Window::Clipboard(int action) {
     return;
   }
   auto sel = session.pos;
-  if (!action && mode && !visual->model.Editable(visual->Selected())) {
+  if (!action && VisualEditable(layoutState) &&
+      !visual->model.Editable(visual->Selected())) {
     if (Confirm(tr("This cut crosses protected markup. Edit it in Markdown?")))
-      Mode(0);
+      SetLayout(EnsureMarkdown(layoutState));
     return;
   }
-  if (!action && mode) {
+  if (!action && VisualEditable(layoutState)) {
     for (const auto& span : visual->model.spans) {
       if (span.WouldCloseFence(session.text.body, sel, {})) {
         if (Confirm(tr(
                 "This cut can close a code delimiter. Edit it in Markdown?")))
-          Mode(0);
+          SetLayout(EnsureMarkdown(layoutState));
         return;
       }
     }
   }
-  if (mode) {
+  if (VisualEditable(layoutState)) {
     for (auto& e : visual->model.elements)
       if ((e.kind == "link" || e.kind == "emph" || e.kind == "strong" ||
            e.kind == "strikethrough") &&
@@ -853,7 +1031,7 @@ bool Window::eventFilter(QObject* object, QEvent* e) {
   if (object == code && e->type() == QEvent::PaletteChange) {
     QTimer::singleShot(0, this, [this] {
       refreshHighlight();
-      if (mode) Show(false);
+      if (VisualVisible(layoutState)) Show(false);
     });
   }
   if (!pending.isEmpty() &&
@@ -895,7 +1073,7 @@ bool Window::eventFilter(QObject* object, QEvent* e) {
         return true;
       }
   }
-  if (e->type() == QEvent::KeyPress && mode) {
+  if (e->type() == QEvent::KeyPress && VisualEditable(layoutState)) {
     auto* k = static_cast<QKeyEvent*>(e);
     if (k->key() == Qt::Key_Tab || k->key() == Qt::Key_Backtab) {
       auto& c = visual->cursor;

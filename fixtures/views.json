@@ -1,0 +1,158 @@
+[
+  {
+    "before": "M",
+    "action": "M",
+    "after": "M",
+    "checked": [
+      "M"
+    ],
+    "editable": "M",
+    "preview": null
+  },
+  {
+    "before": "M",
+    "action": "C",
+    "after": "MC",
+    "checked": [
+      "M",
+      "C"
+    ],
+    "editable": "M",
+    "preview": "C"
+  },
+  {
+    "before": "M",
+    "action": "P",
+    "after": "MP",
+    "checked": [
+      "M",
+      "P"
+    ],
+    "editable": "M",
+    "preview": "P"
+  },
+  {
+    "before": "C",
+    "action": "M",
+    "after": "MC",
+    "checked": [
+      "M",
+      "C"
+    ],
+    "editable": "M",
+    "preview": "C"
+  },
+  {
+    "before": "C",
+    "action": "C",
+    "after": "C",
+    "checked": [
+      "C"
+    ],
+    "editable": "C",
+    "preview": null
+  },
+  {
+    "before": "C",
+    "action": "P",
+    "after": "P",
+    "checked": [
+      "P"
+    ],
+    "editable": "P",
+    "preview": null
+  },
+  {
+    "before": "P",
+    "action": "M",
+    "after": "MP",
+    "checked": [
+      "M",
+      "P"
+    ],
+    "editable": "M",
+    "preview": "P"
+  },
+  {
+    "before": "P",
+    "action": "C",
+    "after": "C",
+    "checked": [
+      "C"
+    ],
+    "editable": "C",
+    "preview": null
+  },
+  {
+    "before": "P",
+    "action": "P",
+    "after": "P",
+    "checked": [
+      "P"
+    ],
+    "editable": "P",
+    "preview": null
+  },
+  {
+    "before": "MC",
+    "action": "M",
+    "after": "C",
+    "checked": [
+      "C"
+    ],
+    "editable": "C",
+    "preview": null
+  },
+  {
+    "before": "MC",
+    "action": "C",
+    "after": "M",
+    "checked": [
+      "M"
+    ],
+    "editable": "M",
+    "preview": null
+  },
+  {
+    "before": "MC",
+    "action": "P",
+    "after": "MP",
+    "checked": [
+      "M",
+      "P"
+    ],
+    "editable": "M",
+    "preview": "P"
+  },
+  {
+    "before": "MP",
+    "action": "M",
+    "after": "P",
+    "checked": [
+      "P"
+    ],
+    "editable": "P",
+    "preview": null
+  },
+  {
+    "before": "MP",
+    "action": "C",
+    "after": "MC",
+    "checked": [
+      "M",
+      "C"
+    ],
+    "editable": "M",
+    "preview": "C"
+  },
+  {
+    "before": "MP",
+    "action": "P",
+    "after": "M",
+    "checked": [
+      "M"
+    ],
+    "editable": "M",
+    "preview": null
+  }
+]

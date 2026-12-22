@@ -59,6 +59,7 @@ int main(int argc, char** argv) {
       }
       const auto typing = timer.restart();
       window.findChild<QAction*>("mode2")->trigger();
+      window.findChild<QAction*>("mode0")->trigger();
       app.processEvents();
       const auto switching = timer.restart();
       {
@@ -75,20 +76,46 @@ int main(int argc, char** argv) {
       qInfo() << lines << "lines/block, ms: ten edits, Paged, PDF" << typing
               << switching << timer.elapsed();
       window.findChild<QAction*>("mode0")->trigger();
+      window.findChild<QAction*>("mode2")->trigger();
     }
     return 0;
   }
   source->moveCursor(QTextCursor::End);
-  source->insertPlainText("\n\nUNSAVED-REVISION");
   window.findChild<QAction*>("mode2")->trigger();
+  source->insertPlainText("\n\nUNSAVED-REVISION");
+  QList<QRectF> positions;
+  QString text;
+  for (QString state : {"MP", "MC", "P"}) {
+    if (state == "MC") window.findChild<QAction*>("mode1")->trigger();
+    if (state == "P") {
+      window.findChild<QAction*>("mode2")->trigger();
+      window.findChild<QAction*>("mode0")->trigger();
+    }
+    auto paper = window.OutputSnapshot();
+    auto rendered = Render(paper);
+    if (!rendered.error.isEmpty() || paper.width || !paper.paper ||
+        rendered.doc->toPlainText().count("UNSAVED-REVISION") != 1)
+      return 24;
+    QList<QRectF> blocks;
+    for (auto b = rendered.doc->begin(); b.isValid(); b = b.next())
+      blocks << rendered.doc->documentLayout()->blockBoundingRect(b);
+    if (!positions.isEmpty() &&
+        (positions != blocks || text != rendered.doc->toPlainText()))
+      return 25;
+    positions = blocks;
+    text = rendered.doc->toPlainText();
+    QPdfWriter writer(state + ".pdf");
+    auto page = paper.style.page;
+    page.setMode(QPageLayout::FullPageMode);
+    writer.setPageLayout(page);
+    writer.setResolution(720);
+    if (!PaintPages(writer, *rendered.doc, paper.style, 1)) return 26;
+    qInfo() << state << rendered.doc->pageCount() << "pages";
+  }
   auto* surface = window.findChild<Surface*>();
   auto& result = surface->model;
   if (!result.error.isEmpty()) return 3;
-  Input input;
-  input.source = source->toPlainText();
-  input.path = path;
-  input.style = prefs.style;
-  input.paper = true;
+  Input input = window.OutputSnapshot();
   auto output = Render(input);
   auto& doc = *output.doc;
   if (doc.pageCount() != result.doc->pageCount()) return 18;

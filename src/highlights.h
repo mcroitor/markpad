@@ -60,4 +60,17 @@ struct Fence {
   QList<Line> lines;
   QList<Token> tokens;
 };
+enum class FenceKind { Code, Mermaid };
+enum class Presentation { Listing, Diagram };
+inline FenceKind Classify(const Fence& fence) {
+  return fence.language == "mermaid" ? FenceKind::Mermaid : FenceKind::Code;
+}
+inline bool EligibleForDiagram(const Fence& fence) {
+  return Classify(fence) == FenceKind::Mermaid && fence.closed &&
+         !QStringView(fence.literal).trimmed().isEmpty();
+}
+inline Presentation ChoosePresentation(const Fence& fence, bool available) {
+  return available && EligibleForDiagram(fence) ? Presentation::Diagram
+                                                : Presentation::Listing;
+}
 }  // namespace listing

@@ -57,6 +57,9 @@ struct Rendered {
   struct CodeBlock {
     QTextBlock first, last;
     bool colored = false;
+    listing::FenceKind kind = listing::FenceKind::Code;
+    listing::Presentation presentation = listing::Presentation::Listing;
+    QList<listing::Line> sourceLines{};
   };
   QList<CodeBlock> codeBlocks;
   bool darkCode = false;

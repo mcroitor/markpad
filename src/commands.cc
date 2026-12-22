@@ -10,7 +10,6 @@
 #include <QMimeDatabase>
 #include <QPushButton>
 #include <QRegularExpression>
-#include <QStackedWidget>
 #include <QVBoxLayout>
 
 #include "editor.h"
@@ -78,8 +77,8 @@ void Window::Activate(int pos) {
     Insert("\n");
 }
 void Window::Equation(int pos, bool display) {
-  auto data = mode ? Rendered() : Render(Snapshot());
-  auto& view = mode ? visual->model : data;
+  auto data = VisualEditable(layoutState) ? Rendered() : Render(Snapshot());
+  auto& view = VisualEditable(layoutState) ? visual->model : data;
   Selection range = session.pos;
   bool existing = false;
   Selection compactSource{};
@@ -173,7 +172,7 @@ void Window::Equation(int pos, bool display) {
     }
     Edit(range, body);
   }
-  stack->currentWidget()->setFocus();
+  FocusEditor();
 }
 void Window::Table(QString cmd) {
   if (cmd == "table") {
@@ -249,10 +248,11 @@ void Window::Table(QString cmd) {
 }
 void Window::Format(QString cmd) {
   auto& source = session.text.body;
-  if (mode && !visual->model.Editable(visual->Selected()) && cmd != "toggle") {
+  if (VisualEditable(layoutState) &&
+      !visual->model.Editable(visual->Selected()) && cmd != "toggle") {
     if (Confirm(tr(
             "This change would modify protected markup. Edit it in Markdown?")))
-      Mode(0);
+      SetLayout(EnsureMarkdown(layoutState));
     return;
   }
   int a = session.pos.start(), b = session.pos.end();
@@ -317,7 +317,7 @@ void Window::Format(QString cmd) {
           else if (text.contains('@') && !text.contains(':'))
             destination.prepend("mailto:");
         } else {
-          Mode(0);
+          SetLayout(EnsureMarkdown(layoutState));
           Error(tr("Edit the reference definition in Markdown."));
           return;
         }

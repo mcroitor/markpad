@@ -4,9 +4,16 @@ Markpad is a desktop Markdown editor for Windows and Linux. It is written to wor
 
 [Quick start](docs/quick-start.md)
 
-## Three Editing Modes
+## Editing and preview
 
 In all modes, you edit a single document. You can modify a table in the visual mode, switch to the source text, and undo the changes there.
+
+From Markdown, press **Alt+3** for a read-only page preview beside the
+source, or **Alt+2** for continuous layout. Switch between them while
+typing. Press the active preview shortcut again to hide it, or **Alt+1**
+to hide the source and edit visually. Turn off **View → Synchronized
+scrolling** to browse the panes independently. Mermaid fences appear as
+code listings in 1.0.6.
 
 ### Markdown
 
@@ -21,13 +28,13 @@ Select a warning or suggestion to jump to its source.
 
 ![WYSIWYG view](images/wysiwygview.png)
 
-Hotkey `Alt+2`.Work with formatted text without page boundaries.
+Hotkey `Alt+2`. Work with formatted text without page boundaries.
 
 ### Paged
 
 ![paged view](images/pagedview.png)
 
-Hotkey `Alt+3`.Check how text and illustrations will appear on paper and insert page breaks.
+Hotkey `Alt+3`. Check how text and illustrations will appear on paper and insert page breaks.
 
 In **Edit → Settings → WYSIWYG**, adjust code block padding (default 8 pt, range 0–48 pt) for both views, PDF and print. You can also enable a border, choose its color and toggle a gray background. The border and background appear only on screen. The gray fill inverts in dark themes.
 
