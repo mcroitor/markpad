@@ -27,6 +27,7 @@
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <QtConcurrentRun>
 
 #include "toolbar_icons.h"
 
@@ -298,6 +299,24 @@ Window::Window() {
   connect(code, &QPlainTextEdit::cursorPositionChanged, this, remember);
   connect(&backup, &QTimer::timeout, this, &Window::Recovery);
   Setup();
+  visual->addAction(actions["editDiagram"]);
+  visual->editDiagram = [this](Selection block) { EditDiagram(block); };
+  diagramTimer.setSingleShot(true);
+  connect(&diagramTimer, &QTimer::timeout, this, &Window::StartDiagrams);
+  connect(&diagramWorker, &QFutureWatcherBase::finished, this, [this] {
+    diagramBusy = false;
+    if (diagramCancel->load() || !prefs.mermaid ||
+        !VisualVisible(layoutState) || displayed != session.revision) {
+      if (!diagramTimer.isActive()) StartDiagrams();
+      return;
+    }
+    const auto ready = diagramWorker.result();
+    for (auto [literal, d] : ready.asKeyValueRange())
+      diagrams.insert(literal, d);
+    const int top = visual->TopSource();
+    RefreshVisual();
+    if (VisualEditable(layoutState)) visual->ScrollToSource(top);
+  });
   connect(qApp, &QApplication::focusChanged, this,
           [this] { UpdateCommands(); });
   commit.setSingleShot(true);
@@ -326,6 +345,8 @@ Window::Window() {
   SetLayout(Layout(state));
 }
 Window::~Window() {
+  if (diagramCancel) diagramCancel->store(true);
+  diagramWorker.waitForFinished();
   // QMainWindow may move focus while destroying the child editors, after
   // our action lists have already been destroyed.
   disconnect(qApp, &QApplication::focusChanged, this, nullptr);
@@ -463,10 +484,21 @@ void Window::Setup() {
       [this] { Equation(session.pos.start(), true); });
   command("break", tr("Page Break"), "Ctrl+Shift+Return");
   mutations = format->findChildren<QAction*>();
+  format->addSeparator();
+  Add(format, "formatDocument", tr("Format Document"),
+      QKeySequence("Ctrl+Alt+L"), [this] { ApplyFormatting(); });
   mutations << actions["paste"] << actions["cut"];
   auto* view = menuBar()->addMenu(tr("&View"));
   SetupOutline(view);
   SetupDiagnostics(view);
+  Add(view, "retryMermaid", tr("Retry Mermaid"), {},
+      [this] { RetryDiagrams(); });
+  Add(view, "editDiagram", tr("Edit Diagram Source"), {}, [this] {
+    for (const auto& x : visual->model.spans)
+      if (x.kind == "diagram" && visual->cursor.position() >= x.visual.a &&
+          visual->cursor.position() <= x.visual.b)
+        return EditDiagram(x.source);
+  });
   Add(view, "syncScroll", tr("Synchronized scrolling"), {}, [this] {
     Scroll(true);
   })->setCheckable(true);
@@ -642,6 +674,7 @@ void Window::Update() {
   actions["redo"]->setEnabled(session.CanRedo());
   UpdateCommands();
   if (counted != session.revision) {
+    if (diagramCancel) diagramCancel->store(true);
     counted = session.revision;
     emit documentRevisionChanged();
     auto& s = session.text.body;
@@ -674,6 +707,8 @@ void Window::Update() {
 }
 Input Window::Snapshot(bool paged) const {
   Input input{session.text.body, session.path, prefs.style, allowed};
+  input.mermaid = prefs.mermaid;
+  input.diagrams = diagrams;
   input.darkCode =
       prefs.style.codeBackground &&
       (prefs.theme == 2 ||
@@ -683,6 +718,17 @@ Input Window::Snapshot(bool paged) const {
   return input;
 }
 void Window::UpdateCommands() {
+  actions["editDiagram"]->setEnabled(
+      VisualVisible(layoutState) && visual->model.doc &&
+      displayed == session.revision &&
+      std::any_of(visual->model.spans.cbegin(), visual->model.spans.cend(),
+                  [this](const Span& span) {
+                    return span.kind == "diagram" &&
+                           visual->cursor.position() >= span.visual.a &&
+                           visual->cursor.position() <= span.visual.b;
+                  }));
+  actions["retryMermaid"]->setEnabled(prefs.mermaid &&
+                                      VisualVisible(layoutState));
   const bool preview = visual->readOnly && focusWidget() == visual;
   for (auto* action : mutations) action->setEnabled(!preview);
   actions["cut"]->setEnabled(!preview && session.pos.a != session.pos.b);
@@ -723,6 +769,45 @@ static int Relocate(int at, QStringView before, QStringView after) {
   }
   return a == at ? b : prefix;
 }
+void Window::StartDiagrams() {
+  if (diagramBusy || !isVisible() || !VisualVisible(layoutState) ||
+      !prefs.mermaid || displayed != session.revision ||
+      visual->model.pendingDiagrams.isEmpty())
+    return;
+  diagramBusy = true;
+  diagramCancel = std::make_shared<std::atomic_bool>(false);
+  auto pending = visual->model.pendingDiagrams;
+  const auto& positions = visual->model.pendingPositions;
+  const int top = visual->TopSource();
+  auto first = std::lower_bound(positions.begin(), positions.end(), top) -
+               positions.begin();
+  if (first > 0) --first;
+  std::rotate(pending.begin(), pending.begin() + first, pending.end());
+  // Show the current region first even if the document contains many diagrams.
+  if (diagrams.isEmpty() && pending.size() > 8) pending.resize(8);
+  diagramWorker.setFuture(QtConcurrent::run([pending, cancel = diagramCancel] {
+    return BuildDiagrams(pending, false, cancel);
+  }));
+}
+void Window::RetryDiagrams() {
+  if (diagramCancel) diagramCancel->store(true);
+  diagrams.clear();
+  RefreshVisual();
+}
+void Window::EditDiagram(Selection block) {
+  if (displayed != session.revision) return;
+  Flush();
+  SetLayout(EnsureMarkdown(layoutState));
+  int start = session.text.body.indexOf('\n', block.a) + 1;
+  int end = session.text.body.lastIndexOf('\n', block.b - 1);
+  if (start <= 0 || end < start) return;
+  session.pos = {start, end};
+  Select();
+  code->centerCursor();
+  code->setFocus();
+  Scroll(true);
+  Update();
+}
 void Window::RefreshVisual() {
   refresh.stop();
   deadline.stop();
@@ -746,6 +831,8 @@ void Window::RefreshVisual() {
   visual->prefs = prefs;
   visual->zoom = zoom / 75.;
   auto data = Render(Snapshot(visual->paged));
+  diagrams.removeIf(
+      [&](auto it) { return !data.diagramSources.contains(it.key()); });
   status->clear();
   status->setToolTip(data.warnings.join("\n").toHtmlEscaped());
   if (!data.error.isEmpty() || !data.doc) {
@@ -762,9 +849,15 @@ void Window::RefreshVisual() {
                         .arg(data.warnings.size())
                         .arg(data.warnings.first()));
   previewLabel->setText(tr("Preview · read only"));
+  if (!data.pendingDiagrams.isEmpty()) {
+    diagramTimer.start(70);
+    status->setText(tr("Rendering Mermaid…"));
+  } else if (!data.diagramIssues.isEmpty())
+    status->setText(data.diagramIssues.first().message);
   visual->Set(std::move(data), session.pos);
   displayed = session.revision;
   displayedText = session.text.body;
+  emit diagramsChanged();
   if (paired) visual->ScrollToSource(anchor);
   scrolling = false;
   if (followRight) Scroll(false);
@@ -775,6 +868,8 @@ void Window::Show(bool source_changed) {
   syncing = true;
   status->clear();
   if (counted == ~quint64(0)) {
+    diagrams.clear();
+    if (diagramCancel) diagramCancel->store(true);
     visual->Set({}, {});
     displayedText.clear();
     displayed = ~quint64(0);
@@ -815,6 +910,7 @@ void Window::SetLayout(Layout next) {
   actions["mode1"]->setChecked(VisualVisible(next) && !IsPaged(next));
   actions["mode2"]->setChecked(IsPaged(next));
   if (layoutReady && next == layoutState) return;
+  if (diagramCancel) diagramCancel->store(true);
   layoutReady = true;
   Flush();
   const bool keepSource = source && SourceVisible(layoutState);
@@ -857,6 +953,8 @@ void Window::Zoom(int n) {
     Show(false);
 }
 void Window::Apply() {
+  if (diagramCancel) diagramCancel->store(true);
+  diagrams.clear();
   qApp->styleHints()->setColorScheme(prefs.theme == 1 ? Qt::ColorScheme::Light
                                      : prefs.theme == 2
                                          ? Qt::ColorScheme::Dark
@@ -887,6 +985,42 @@ void Window::Apply() {
     backup.stop();
   refreshHighlight();
   Zoom(zoom);
+}
+bool Window::ApplyFormatting(QString path, bool bom) {
+  Flush();
+  auto plan = FormatMarkdown(session.Snapshot(), prefs.formatRules);
+  int left = SourceVisible(layoutState)
+                 ? code->cursorForPosition({0, 0}).position()
+                 : 0;
+  int right =
+      VisualVisible(layoutState)
+          ? Relocate(visual->TopSource(), displayedText, session.text.body)
+          : 0;
+  auto error = session.Commit(plan.candidate, path, bom);
+  if (!error.isEmpty()) {
+    Error(error);
+    return false;
+  }
+  if (!plan.edits.isEmpty()) {
+    Show();
+    QScopedValueRollback guard(scrolling, true);
+    if (SourceVisible(layoutState)) {
+      auto block = code->document()->findBlock(plan.Map(left));
+      code->document()->documentLayout()->blockBoundingRect(block);
+      auto line = block.layout()->lineForTextPosition(plan.Map(left) -
+                                                      block.position());
+      code->verticalScrollBar()->setValue(
+          block.firstLineNumber() + (line.isValid() ? line.lineNumber() : 0));
+    }
+    if (VisualVisible(layoutState)) visual->ScrollToSource(plan.Map(right));
+  } else if (!path.isEmpty())
+    Show(false);
+  statusBar()->showMessage(
+      plan.reason.isEmpty()
+          ? tr("Formatting changes: %1").arg(plan.edits.size())
+          : plan.reason,
+      5000);
+  return true;
 }
 void Window::Edit(Selection range, QString text, Selection next) {
   if (next.a < 0) {
@@ -934,7 +1068,8 @@ void Window::Insert(QString text, bool external) {
     if (!external && text.size() == 1 && text[0].isLetterOrNumber() &&
         session.pos.a == p && p > 0 && p + 1 < s.size() &&
         s[p - 1].isLetterOrNumber() && s[p].isLetterOrNumber() &&
-        !prefs.style.contents && !data.fallback && v.a == v.b) {
+        !prefs.style.contents && !data.fallback && v.a == v.b &&
+        diagrams.isEmpty() && data.pendingDiagrams.isEmpty()) {
       auto span = std::find_if(
           data.spans.begin(), data.spans.end(), [&](const Span& x) {
             return x.direct && x.kind == "text" && x.source.a < p &&
@@ -981,6 +1116,20 @@ void Window::Flush() {
 void Window::Clipboard(int action) {
   auto* board = QApplication::clipboard();
   if (visual->readOnly && focusWidget() == visual) {
+    if (action == 1 && displayed == session.revision) {
+      auto selection = visual->Selected();
+      for (const auto& x : visual->model.spans) {
+        if (x.kind != "diagram" || x.visual.a != selection.start() ||
+            x.visual.b != selection.end())
+          continue;
+        auto text = session.text.body.mid(x.source.a, x.source.b - x.source.a);
+        auto* mime = new QMimeData;
+        mime->setData(mime_name, text.toUtf8());
+        mime->setText(text);
+        board->setMimeData(mime);
+        return;
+      }
+    }
     if (action == 1 && visual->cursor.hasSelection())
       board->setText(visual->cursor.selection().toPlainText());
     return;

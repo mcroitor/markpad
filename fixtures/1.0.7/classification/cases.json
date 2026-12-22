@@ -1,0 +1,114 @@
+[
+  {
+    "file": "flow.md",
+    "kind": "mermaid",
+    "language": "mermaid",
+    "closed": true,
+    "literal": "flowchart LR\n  A --> B\n",
+    "eligible": true
+  },
+  {
+    "file": "case.md",
+    "kind": "mermaid",
+    "language": "mermaid",
+    "closed": true,
+    "literal": "sequenceDiagram\n    Алиса->>Боб: Привет\n",
+    "eligible": true
+  },
+  {
+    "file": "nested.md",
+    "kind": "mermaid",
+    "language": "mermaid",
+    "closed": true,
+    "literal": "flowchart LR\n  A[Ввод] --> B[Вывод]\n",
+    "eligible": true
+  },
+  {
+    "file": "long.md",
+    "kind": "mermaid",
+    "language": "mermaid",
+    "closed": true,
+    "literal": "```\n~~~\n",
+    "eligible": true
+  },
+  {
+    "file": "open.md",
+    "kind": "mermaid",
+    "language": "mermaid",
+    "closed": false,
+    "literal": "flowchart TD\n A --> B\n",
+    "eligible": false
+  },
+  {
+    "file": "empty.md",
+    "kind": "mermaid",
+    "language": "mermaid",
+    "closed": true,
+    "literal": "",
+    "eligible": false
+  },
+  {
+    "file": "spaces.md",
+    "kind": "mermaid",
+    "language": "mermaid",
+    "closed": true,
+    "literal": "   \n",
+    "eligible": false
+  },
+  {
+    "file": "almost.md",
+    "kind": "code",
+    "language": "mermaid2",
+    "closed": true,
+    "literal": "a\n",
+    "eligible": false
+  },
+  {
+    "file": "prefix.md",
+    "kind": "code",
+    "language": "text",
+    "closed": true,
+    "literal": "A\n",
+    "eligible": false
+  },
+  {
+    "file": "inline.md",
+    "kind": null,
+    "language": null,
+    "closed": null,
+    "literal": null,
+    "eligible": false
+  },
+  {
+    "file": "indented.md",
+    "kind": null,
+    "language": null,
+    "closed": null,
+    "literal": null,
+    "eligible": false
+  },
+  {
+    "file": "literal.md",
+    "kind": "mermaid",
+    "language": "mermaid",
+    "closed": true,
+    "literal": "# не заголовок\n[пример][missing] $x$\n",
+    "eligible": true
+  },
+  {
+    "file": "invalid-syntax.md",
+    "kind": "mermaid",
+    "language": "mermaid",
+    "closed": true,
+    "literal": "Это не диаграмма.\n",
+    "eligible": true
+  },
+  {
+    "file": "other.md",
+    "kind": "code",
+    "language": "cpp",
+    "closed": true,
+    "literal": "// mermaid\nreturn 1;\n",
+    "eligible": false
+  }
+]

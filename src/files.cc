@@ -113,6 +113,8 @@ void Window::closeEvent(QCloseEvent* e) {
   }
   session.DiscardBackup();
   refresh.stop();
+  diagramTimer.stop();
+  if (diagramCancel) diagramCancel->store(true);
   deadline.stop();
   resize_timer.stop();
   store.setValue("workspace/layout", int(layoutState));
@@ -173,6 +175,8 @@ void Window::File(bool create, QString file) {
   Show();
 }
 bool Window::Save(bool as) {
+  Flush();
+  const auto before = session.Snapshot();
   QString path = session.path;
   bool bom = session.bom;
   if (path.isEmpty() || as) {
@@ -202,14 +206,23 @@ bool Window::Save(bool as) {
     Error(tr("Choose a location other than the recovery copy."));
     return false;
   }
-  auto err = session.Save(path, bom);
-  if (!err.isEmpty()) {
-    Error(err);
+  if (session.revision != before.revision ||
+      session.Snapshot().session != before.session) {
+    Error(tr("Document changed while choosing the destination. Save again."));
     return false;
+  }
+  if (prefs.formatOnSave) {
+    if (!ApplyFormatting(path, bom)) return false;
+  } else {
+    auto err = session.Save(path, bom);
+    if (!err.isEmpty()) {
+      Error(err);
+      return false;
+    }
+    Show(false);
   }
   UpdateRecent(session.path);
   Remember();
-  Show(false);
   return true;
 }
 
@@ -287,8 +300,11 @@ void Window::Output(QString type) {
   QFutureWatcher<std::shared_ptr<Rendered>> watcher;
   QEventLoop loop;
   connect(&watcher, &QFutureWatcherBase::finished, &loop, &QEventLoop::quit);
-  watcher.setFuture(QtConcurrent::run([input] {
-    auto result = std::make_shared<Rendered>(Render(input));
+  auto cancel = std::make_shared<std::atomic_bool>(false);
+  connect(&progress, &QProgressDialog::canceled, &loop,
+          [cancel] { cancel->store(true); });
+  watcher.setFuture(QtConcurrent::run([input, cancel] {
+    auto result = std::make_shared<Rendered>(RenderOutput(input, cancel));
     result->doc->moveToThread(qApp->thread());
     return result;
   }));
@@ -302,6 +318,27 @@ void Window::Output(QString type) {
     return;
   }
   QString err;
+  QStringList failures;
+  for (const auto& issue : result->diagramIssues)
+    if (!issue.suggestion)
+      failures << tr("Line %1: %2")
+                      .arg(QStringView(input.source)
+                               .left(issue.source.a)
+                               .count('\n') +
+                           1)
+                      .arg(issue.message);
+  if (!failures.empty()) {
+    progress.hide();
+    QMessageBox warning(QMessageBox::Warning, tr("Mermaid"), {},
+                        QMessageBox::Cancel, this);
+    warning.setTextFormat(Qt::PlainText);
+    warning.setText(tr("Some diagrams could not be rendered.") + "\n" +
+                    failures.mid(0, 8).join("\n"));
+    auto* proceed = warning.addButton(tr("Continue with source code"),
+                                      QMessageBox::AcceptRole);
+    warning.exec();
+    if (warning.clickedButton() != proceed) return;
+  }
   if (html)
     err = AtomicWrite(destination, result->html.toUtf8());
   else {

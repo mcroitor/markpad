@@ -12,8 +12,16 @@ From Markdown, press **Alt+3** for a read-only page preview beside the
 source, or **Alt+2** for continuous layout. Switch between them while
 typing. Press the active preview shortcut again to hide it, or **Alt+1**
 to hide the source and edit visually. Turn off **View → Synchronized
-scrolling** to browse the panes independently. Mermaid fences appear as
-code listings in 1.0.6.
+scrolling** to browse the panes independently.
+
+**Format Document** (`Ctrl+Alt+L`) cleans up heading spacing, extra blank
+lines and simple table padding in one undoable edit. Choose the rules in
+**Settings → Markdown**. Formatting on save is off by default.
+
+Closed `mermaid` blocks render locally with Merman 0.13.1. Double-click a
+diagram to edit its source. If rendering fails, the code remains visible;
+press **F8** for details or use **View → Retry Mermaid** after restoring
+the renderer. Disable **Show Mermaid diagrams** to export listings instead.
 
 ### Markdown
 

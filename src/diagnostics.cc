@@ -5,6 +5,7 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
+#include <algorithm>
 
 #include "editor.h"
 
@@ -41,7 +42,8 @@ class DiagnosticsPanel final : public QDockWidget {
         if (!debounce.isActive()) Check();
         return;
       }
-      Populate(worker.result());
+      markdown = worker.result();
+      Refresh();
     });
     auto activate = [this, jump](QTreeWidgetItem* item) {
       if (!item || !rows->isEnabled() || requested != running ||
@@ -55,6 +57,19 @@ class DiagnosticsPanel final : public QDockWidget {
   }
 
   ~DiagnosticsPanel() override { worker.waitForFinished(); }
+
+  QList<Diagnostic> diagrams;
+  void Refresh() {
+    if (isHidden() || busy || debounce.isActive() || requested != running ||
+        owner->Document().revision != revision)
+      return;
+    auto all = markdown + diagrams;
+    std::stable_sort(all.begin(), all.end(),
+                     [](const Diagnostic& a, const Diagnostic& b) {
+                       return a.source.a < b.source.a;
+                     });
+    Populate(all);
+  }
 
   void Invalidate(int delay = 250) {
     ++requested;
@@ -73,6 +88,7 @@ class DiagnosticsPanel final : public QDockWidget {
   QFutureWatcher<QList<Diagnostic>> worker;
   quint64 requested = 0, running = 0, revision = 0;
   bool busy = false;
+  QList<Diagnostic> markdown;
 
   void Check() {
     if (busy || isHidden()) return;
@@ -130,6 +146,30 @@ void Window::SetupDiagnostics(QMenu* view) {
     Update();
   });
   addDockWidget(Qt::BottomDockWidgetArea, panel);
+  connect(
+      this, &Window::diagramsChanged, panel,
+      [this, panel] {
+        if (panel->diagrams.isEmpty() && visual->model.diagramIssues.isEmpty())
+          return;
+        panel->diagrams.clear();
+        if (displayed == session.revision && prefs.mermaid) {
+          for (const auto& issue : visual->model.diagramIssues) {
+            auto before = QStringView(session.text.body).left(issue.source.a);
+            int line = before.count('\n') + 1;
+            int column = before.mid(before.lastIndexOf('\n') + 1)
+                             .toString()
+                             .toUcs4()
+                             .size() +
+                         1;
+            panel->diagrams.append({Diagnostic::Mermaid,
+                                    issue.suggestion ? Diagnostic::Suggestion
+                                                     : Diagnostic::Warning,
+                                    issue.source, line, column, issue.message});
+          }
+        }
+        panel->Refresh();
+      },
+      Qt::QueuedConnection);
   panel->hide();
   auto* action = Add(view, "diagnostics", tr("Diagnostics"), QKeySequence("F8"),
                      [this, panel] {
@@ -142,6 +182,9 @@ void Window::SetupDiagnostics(QMenu* view) {
             action->setChecked(shown);
             panel->Invalidate(0);
           });
-  connect(this, &Window::documentRevisionChanged, panel,
-          [panel] { panel->Invalidate(); });
+  connect(this, &Window::documentRevisionChanged, panel, [this, panel] {
+    if (displayed != session.revision || !VisualVisible(layoutState))
+      panel->diagrams.clear();
+    panel->Invalidate();
+  });
 }

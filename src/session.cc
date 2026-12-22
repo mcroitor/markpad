@@ -127,11 +127,37 @@ bool Session::ExternalChange() const {
          (!Read(path, data).isEmpty() || Digest(data) != fingerprint);
 }
 QString Session::Save(const QString& file, bool with_bom) {
+  if (file.isEmpty())
+    return QCoreApplication::translate("Document", "Missing file name");
+  return Commit(Snapshot(), file, with_bom);
+}
+QString Session::Commit(const PreparedText& prepared, QString file,
+                        bool with_bom) {
+  if (identity != prepared.session || revision != prepared.revision ||
+      bom != prepared.bom || prepared.pos.start() < 0 ||
+      prepared.pos.end() > prepared.text.body.size() ||
+      prepared.text.body.count('\n') != prepared.text.endings.size())
+    return QCoreApplication::translate(
+        "Document", "Invalid or outdated document snapshot.");
   if (SameFile(file, recovery))
     return QCoreApplication::translate(
         "Document", "The recovery copy cannot be used as the document.");
-  auto data = text.Encode(with_bom);
-  if (auto err = AtomicWrite(file, data); !err.isEmpty()) return err;
+  QByteArray data;
+  if (!file.isEmpty()) {
+    data = prepared.text.Encode(with_bom);
+    if (auto err = AtomicWrite(file, data); !err.isEmpty()) return err;
+  }
+  if (text.body != prepared.text.body ||
+      text.endings != prepared.text.endings) {
+    if (saved > step) saved = -1;
+    history.resize(step);
+    history.append({0, text, prepared.text, pos, prepared.pos});
+    ++step;
+    text = prepared.text;
+    pos = prepared.pos;
+    ++revision;
+  }
+  if (file.isEmpty()) return {};
   path = QFileInfo(file).absoluteFilePath();
   fingerprint = Digest(data);
   saved = step;
@@ -141,6 +167,12 @@ QString Session::Save(const QString& file, bool with_bom) {
 }
 void Session::Apply(int at, int length, const Text& replacement,
                     Selection next) {
+  if (at == 0 && length == text.body.size()) {
+    text = replacement;
+    pos = next;
+    ++revision;
+    return;
+  }
   auto prefix = QStringView(text.body).left(at).count('\n');
   auto removed = QStringView(text.body).sliced(at, length).count('\n');
   text.endings.remove(prefix, removed);

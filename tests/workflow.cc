@@ -59,6 +59,129 @@ void Run(Window& window, QString id) {
     action(id)->trigger();
   }
 }
+void Release107(QDir fixtures, QDir temp) {
+  QSettings().clear();
+  auto path = temp.filePath("protected.md");
+  auto original = Read(fixtures.filePath("1.0.7/format/protected.in.md"));
+  auto expected = Read(fixtures.filePath("1.0.7/format/protected.out.md"));
+  Check(AtomicWrite(path, original).isEmpty(), "format workflow setup");
+  {
+    Window w;
+    w.show();
+    w.Start(path);
+    Check(QTest::qWaitForWindowExposed(&w), "1.0.7 window");
+    auto* source = w.findChild<QPlainTextEdit*>("source");
+    auto* surface = w.findChild<Surface*>();
+    auto toggle = [&](int i) {
+      w.findChild<QAction*>("mode" + QString::number(i))->trigger();
+    };
+    toggle(2);
+    auto c = source->textCursor();
+    c.setPosition(8);
+    c.setPosition(4, QTextCursor::KeepAnchor);
+    source->setTextCursor(c);
+    QTest::keyClick(source, Qt::Key_L, Qt::ControlModifier | Qt::AltModifier);
+    Check(w.Document().text.Encode(w.Document().bom) == expected &&
+              w.Document().pos.a > w.Document().pos.b && surface->readOnly &&
+              surface->paged,
+          "format MP preserves reverse selection");
+    auto rev = w.Document().revision;
+    Run(w, "formatDocument");
+    Check(w.Document().revision == rev, "no second history item");
+    toggle(1);
+    Run(w, "undo");
+    Check(!w.Document().Dirty() && w.Document().text.Encode(true) == original,
+          "one undo across layouts");
+    Run(w, "redo");
+    Check(w.Document().text.Encode(true) == expected, "format redo");
+    Run(w, "undo");
+    Run(w, "save");
+    Check(Read(path) == original, "format on save off by default");
+#ifdef MARKPAD_MERMAN
+    w.Start(fixtures.filePath("1.0.7/diagrams/adjacent.md"));
+    w.resize(1440, 820);
+    w.statusBar()->clearMessage();
+    auto ready = [&](int n) {
+      return QTest::qWaitFor(
+          [&] {
+            return surface->model.pendingDiagrams.isEmpty() &&
+                   std::count_if(
+                       surface->model.spans.cbegin(),
+                       surface->model.spans.cend(),
+                       [](const Span& x) { return x.kind == "diagram"; }) == n;
+          },
+          10000);
+    };
+    Check(ready(2), "two asynchronous diagrams");
+    for (auto key : {1, 2}) {
+      if (key == 2) toggle(2);
+      Check(ready(2), "diagram layout switch");
+      if (qEnvironmentVariableIsSet("MARKPAD_SHOTS"))
+        w.grab().save(qEnvironmentVariable("MARKPAD_SHOTS") +
+                      (key == 1 ? "/mermaid-MC.png" : "/mermaid-MP.png"));
+      toggle(0);
+      auto span = *std::find_if(
+          surface->model.spans.cbegin(), surface->model.spans.cend(),
+          [](const Span& x) { return x.kind == "diagram"; });
+      surface->cursor.setPosition(span.visual.a);
+      surface->cursor.setPosition(span.visual.b, QTextCursor::KeepAnchor);
+      surface->moved();
+      Run(w, "copy");
+      Check(QApplication::clipboard()->text().startsWith("```mermaid") &&
+                QApplication::clipboard()->text().endsWith("```"),
+            "copy whole diagram");
+      if (key == 1) {
+        auto prior = w.Document().text.body;
+        auto removed = prior;
+        removed.remove(span.source.a, span.source.b - span.source.a);
+        Run(w, "cut");
+        Check(w.Document().text.body == removed && ready(1),
+              "cut just one diagram");
+        Run(w, "undo");
+        Check(w.Document().text.body == prior && ready(2),
+              "restore one diagram");
+      }
+      Run(w, "editDiagram");
+      Check(surface->readOnly && surface->paged == (key == 2) &&
+                source->textCursor().selectedText().startsWith("flowchart"),
+            "edit diagram in paired source");
+    }
+    Run(w, "diagnostics");
+    auto* rows = w.findChild<QTreeWidget*>("diagnosticsList");
+    source->insertPlainText("not_a_diagram_12345");
+    Check(ready(1) && QTest::qWaitFor(
+                          [&] {
+                            return rows->isEnabled() &&
+                                   rows->topLevelItemCount() == 1;
+                          },
+                          5000),
+          "invalid diagram becomes code with F8 warning");
+    Run(w, "undo");
+    Check(
+        ready(2) &&
+            QTest::qWaitFor(
+                [&] { return rows->isEnabled() && !rows->topLevelItemCount(); },
+                5000),
+        "undo repairs diagram and clears F8");
+#endif
+  }
+  Preferences p;
+  p.formatOnSave = true;
+  p.Store();
+  {
+    Window w;
+    w.Start(path);
+    Run(w, "save");
+    Check(Read(path) == expected && !w.Document().Dirty(),
+          "atomic format and save");
+    Run(w, "undo");
+    Check(w.Document().Dirty() && w.Document().text.Encode(true) == original,
+          "undo after format and save");
+    Run(w, "redo");
+    Check(!w.Document().Dirty(), "redo returns to saved position");
+  }
+  QSettings().clear();
+}
 void SplitChecks(QDir fixtures, QDir temp) {
   const QStringList names{"M", "C", "P", "MC", "MP"};
   auto transitions =
@@ -284,6 +407,7 @@ int main(int argc, char** argv) {
   QDir fixtures(argv[1]);
   qInfo() << qVersion() << app.platformName();
   SplitChecks(fixtures, dir.path());
+  Release107(fixtures, dir.path());
   {
     Window w;
     w.show();

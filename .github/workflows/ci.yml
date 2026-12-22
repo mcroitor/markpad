@@ -51,10 +51,17 @@ jobs:
         if: runner.os == 'Windows'
         run: Add-Content $env:GITHUB_PATH 'C:\msys64\ucrt64\bin'
 
-      - name: Check fixture bytes and fetch dependencies
+      - name: Check fixture bytes
         shell: bash
         run: |
           (cd fixtures && sha256sum -c SHA256SUMS)
+      - name: Check 1.0.7 fixtures
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/check_cases.py
+      - name: Prepare Merman
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/merman.py
+      - name: Fetch pinned source dependencies
+        shell: bash
+        run: |
           git -c core.autocrlf=false clone --branch 1.0.7 --depth 1 https://github.com/mcroitor/TeXRender.git .work/texrender
           git -c core.autocrlf=false clone --branch 0.29.0.gfm.13 --depth 1 https://github.com/github/cmark-gfm.git .work/cmark
 
@@ -84,7 +91,12 @@ jobs:
 
       - name: Package Windows
         if: matrix.config == 'Release' && runner.os == 'Windows'
-        run: cpack --config build/win-Release/CPackConfig.cmake -B dist
+        run: |
+          cpack --config build/win-Release/CPackConfig.cmake -B dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Expand-Archive -Path dist/*.zip -DestinationPath build/unpacked
+          $prefix = (Get-ChildItem build/unpacked -Directory).FullName
+          python tools/check_merman_package.py "$prefix"
 
       - name: Build and test Windows installer with static Qt
         if: matrix.config == 'Release' && runner.os == 'Windows'
@@ -105,7 +117,10 @@ jobs:
 
       - name: Package Ubuntu
         if: matrix.config == 'Release' && runner.os == 'Linux'
-        run: cpack --config build/linux-Release/CPackConfig.cmake -B dist
+        run: |
+          cpack --config build/linux-Release/CPackConfig.cmake -B dist
+          dpkg-deb -x dist/*.deb build/unpacked
+          python3 tools/check_merman_package.py build/unpacked/usr
 
       - uses: actions/upload-artifact@v4
         if: matrix.config == 'Release' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted

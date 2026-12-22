@@ -6,8 +6,8 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
-#include <QFontComboBox>
 #include <QFileInfo>
+#include <QFontComboBox>
 #include <QFormLayout>
 #include <QKeySequenceEdit>
 #include <QLabel>
@@ -20,6 +20,7 @@
 #include <QTabWidget>
 #include <QTextEdit>
 #include <QVBoxLayout>
+#include <QtConcurrentRun>
 
 #include "editor.h"
 
@@ -67,6 +68,11 @@ void Preferences::Load() {
   style.highlights.Reload();
   recovery = s.value("recovery", true).toBool();
   wrap = s.value("wrap", true).toBool();
+  formatOnSave = s.value("format/onSave", false).toBool();
+  mermaid = s.value("mermaid/enabled", true).toBool();
+  for (int i = 0; i < 4; ++i)
+    formatRules[i] =
+        s.value("format/r" + QString::number(i + 1), true).toBool();
   lines = s.value("lines", true).toBool();
   interval = qBound(1, s.value("interval", 60).toInt(), 86400);
   theme = s.value("theme", 0).toInt();
@@ -145,6 +151,10 @@ void Preferences::Store() const {
   s.setValue("interval", interval);
   s.setValue("theme", theme);
   s.setValue("wrap", wrap);
+  s.setValue("format/onSave", formatOnSave);
+  s.setValue("mermaid/enabled", mermaid);
+  for (int i = 0; i < 4; ++i)
+    s.setValue("format/r" + QString::number(i + 1), formatRules[i]);
   s.setValue("lines", lines);
   for (int i = 0; i < 4; ++i) s.setValue("mark" + QString::number(i), marks[i]);
   for (int i = 0; i < 7; ++i)
@@ -222,6 +232,34 @@ void Window::Settings() {
   auto* theme = choice(general, tr("Theme"),
                        {tr("System"), tr("Light"), tr("Dark")}, next.theme);
   auto* highlighting = tab(tr("Code highlighting"));
+  auto* markdown = tab(tr("Markdown"));
+  toggle(markdown, tr("Format on save"), next.formatOnSave)
+      ->setObjectName("formatOnSave");
+  toggle(markdown, tr("R1: Normalize ATX heading spaces"), next.formatRules[0]);
+  toggle(markdown, tr("R2: Separate headings with blank lines"),
+         next.formatRules[1]);
+  toggle(markdown, tr("R3: Collapse extra blank lines"), next.formatRules[2]);
+  toggle(markdown, tr("R4: Normalize simple table padding"),
+         next.formatRules[3]);
+  auto* showDiagrams =
+      toggle(markdown, tr("Show Mermaid diagrams"), next.mermaid);
+  showDiagrams->setObjectName("showMermaid");
+  auto* sdk = new QLabel;
+  sdk->setTextFormat(Qt::PlainText);
+  sdk->setWordWrap(true);
+  markdown->addRow(sdk);
+  auto* probe = new QFutureWatcher<QString>(&dlg);
+  connect(probe, &QFutureWatcherBase::finished, sdk,
+          [sdk, probe, showDiagrams] {
+            if (showDiagrams->isChecked()) sdk->setText(probe->result());
+          });
+  auto checkEngine = [sdk, probe](bool enabled) {
+    sdk->setText(enabled ? tr("Checking Merman…") : tr("Disabled"));
+    if (enabled && !probe->isRunning())
+      probe->setFuture(QtConcurrent::run(MermanStatus));
+  };
+  connect(showDiagrams, &QCheckBox::toggled, &dlg, checkEngine);
+  checkEngine(next.mermaid);
   auto& config = next.style.highlights;
   auto* enabled =
       toggle(highlighting, tr("Highlight fenced code"), config.enabled);

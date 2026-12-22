@@ -1,5 +1,19 @@
 # Markpad · Сборка из исходников
 
+Перед конфигурацией подготовьте Merman Standard 0.13.1 для x86-64.
+`tools/merman.py` использует `curl` и `tar`, сверяет SHA-256 официального
+архива и распаковывает SDK в `.work/merman-win` или `.work/merman-linux`.
+Для автономной сборки заранее положите проверенный архив в `.work/merman.zip`
+или `.work/merman.tar.xz`. Windows SDK собран MSVC, его DLL требует
+Microsoft Visual C++ Redistributable x64 (VCRUNTIME140.dll).
+Сам помощник собирается тем же GCC, что и Markpad. Для отладки редактора
+без SDK доступен `-DMARKPAD_MERMAN=OFF`; выпускные проверки требуют `ON`.
+
+Для проверки распакованной поставки передайте `tools/check_merman_package.py`
+папку с `markpad.exe` в Windows или каталог `usr` из DEB в Ubuntu.
+Скрипт проверяет файлы и вызывает помощник для пяти типов диаграмм.
+Измерения и сценарии приведены в [отчёте 1.0.7](docs/verification-1.0.7.ru.md).
+
 Проверяемые комплекты — [TASK.md](TASK.md), D-02. Нужны GCC с C++20, CMake ≥ 3.22, Ninja, Qt ≥ 6.8 (Core, Gui, Widgets, Concurrent, PrintSupport, Svg, Test, плагины платформы, JPEG и печати), Python 3.10+ для вспомогательных команд, Git. Qt SVG для Windows UCRT64: `mingw-w64-ucrt-x86_64-qt6-svg`, Ubuntu: `qt6-svg-dev`. Для GUI-тестов необходим графический сеанс. Используйте отдельные каталоги сборки для Windows и WSL.
 
 В Markdown команда **View → Document Tree** (`F9`) открывает справа дерево заголовков, таблиц, изображений и ссылок. Щелчок или Enter переводит курсор сразу за соответствующую разметку. Выбор панели сохраняется в профиле. Статические локальные SVG без внешних зависимостей отображаются в обоих визуальных режимах и встраиваются в HTML в виде PNG. Пример: `run.cmd fixtures\casa.ru.md`.
@@ -32,6 +46,7 @@ git -C .work/texrender checkout --detach 1.0.7
 ```powershell
 $env:Path = "C:\msys64\ucrt64\bin;$env:Path"
 python tools/deps.py
+python tools/merman.py
 python tools/build.py Debug
 python tools/build.py Release
 .\build\win-Release\markpad.exe
@@ -52,6 +67,7 @@ pacman -S --needed mingw-w64-ucrt-x86_64-{qt6-static,pkgconf,libwebp,libtiff,nsi
 ```powershell
 $env:Path = "C:\msys64\ucrt64\bin;$env:Path"
 python tools/deps.py
+python tools/merman.py
 cmake -S . -B build/win-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DMARKPAD_STATIC=ON "-DCMAKE_PREFIX_PATH=C:/msys64/ucrt64/qt6-static;$PWD/.work/win"
 cmake --build build/win-static -j 4
 ctest --test-dir build/win-static --no-tests=error --output-on-failure
@@ -65,6 +81,7 @@ cpack --config build/win-static/CPackConfig.cmake -G NSIS -B build/packages-win
 
 ```sh
 python3 tools/deps.py
+python3 tools/merman.py
 python3 tools/build.py Debug
 python3 tools/build.py Release
 ./build/linux-Release/markpad
@@ -124,7 +141,7 @@ python tools/check_listing_output.py build/plain build/color build/mono --print
 - cmark-gfm 0.29.0.gfm.13 `587a12bb54d95ac37241377e6ddc93ea0e45439b` — BSD и уведомления компонентов в `.work/cmark/COPYING`.
 - Python/PyMuPDF, NumPy и Pillow нужны только для измерений.
 
-Версию приложения (сейчас `1.0.4`) задаёт `project` в `CMakeLists.txt`. Перед
+Версию приложения задаёт `project` в `CMakeLists.txt`. Перед
 следующим выпуском увеличьте её явно: номер запуска CI не влияет на версию.
 После слияния PR в `main` GitHub Actions использует тег `v<версия>` и пакеты
 ZIP и установщик `-setup.exe` со статической Qt для Windows x64, DEB для Ubuntu 26.04 amd64 и `SHA256SUMS`. Распакуйте ZIP

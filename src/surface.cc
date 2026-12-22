@@ -418,6 +418,11 @@ void Surface::mouseDoubleClickEvent(QMouseEvent* e) {
   // character. Ask for the character under the pointer instead.
   int at = Hit(e->position(), Qt::ExactHit);
   for (const auto& span : model.spans) {
+    if (span.kind == "diagram" && at >= span.visual.a && at < span.visual.b &&
+        editDiagram) {
+      editDiagram(span.source);
+      return;
+    }
     if (span.kind != "formula" || at < span.visual.a || at >= span.visual.b)
       continue;
     const int source = span.source.a;

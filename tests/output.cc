@@ -42,6 +42,58 @@ int main(int argc, char** argv) {
   if (!QTest::qWaitForWindowExposed(&window)) return 9;
   // Exercise the same unsaved revision for every zoom and output device.
   auto* source = window.findChild<QPlainTextEdit*>("source");
+  if (int count = qEnvironmentVariableIntValue("MARKPAD_DIAGRAM_BENCH");
+      count > 0) {
+    window.findChild<QAction*>("mode2")->trigger();
+    auto* surface = window.findChild<Surface*>();
+    QString body = "Paragraph\n\n";
+    for (int i = 0; i < count; ++i)
+      body +=
+          QString("```mermaid\nflowchart LR\nA[Step %1] --> B[Done]\n```\n\n")
+              .arg(i / 2);
+    auto show = [&](QString label) {
+      auto before = DiagramRequestCount();
+      QElapsedTimer timer;
+      timer.start();
+      source->setPlainText(body);
+      bool ready = QTest::qWaitFor(
+          [&] {
+            return surface->model.doc &&
+                   surface->model.doc->toPlainText().contains(label) &&
+                   surface->model.pendingDiagrams.isEmpty() &&
+                   std::count_if(surface->model.spans.cbegin(),
+                                 surface->model.spans.cend(),
+                                 [](const Span& x) {
+                                   return x.kind == "diagram";
+                                 }) == count;
+          },
+          60000);
+      qInfo() << label << timer.elapsed() << DiagramRequestCount() - before;
+      return ready;
+    };
+    if (!show("Paragraph")) return 30;
+    body.replace("Paragraph", "Nearby");
+    if (!show("Nearby")) return 31;
+    body.replace(0, 6, "Changed");
+    body.replace(body.indexOf("Step 0"), 6, "Edited");
+    if (!show("Changed")) return 32;
+    auto before = DiagramRequestCount();
+    QElapsedTimer timer;
+    timer.start();
+    auto paper = window.OutputSnapshot();
+    auto result = RenderOutput(paper);
+    {
+      QPdfWriter pdf("bench.pdf");
+      auto layout = paper.style.page;
+      layout.setMode(QPageLayout::FullPageMode);
+      pdf.setPageLayout(layout);
+      if (!result.diagramIssues.isEmpty() ||
+          !PaintPages(pdf, *result.doc, paper.style, 1))
+        return 33;
+    }
+    qInfo() << "PDF" << timer.elapsed() << DiagramRequestCount() - before;
+    return 0;
+  }
   if (qEnvironmentVariableIsSet("MARKPAD_CODE_BENCH")) {
     for (int lines : {1, 10000}) {
       QString body =
@@ -92,7 +144,7 @@ int main(int argc, char** argv) {
       window.findChild<QAction*>("mode0")->trigger();
     }
     auto paper = window.OutputSnapshot();
-    auto rendered = Render(paper);
+    auto rendered = RenderOutput(paper);
     if (!rendered.error.isEmpty() || paper.width || !paper.paper ||
         rendered.doc->toPlainText().count("UNSAVED-REVISION") != 1)
       return 24;
@@ -113,10 +165,20 @@ int main(int argc, char** argv) {
     qInfo() << state << rendered.doc->pageCount() << "pages";
   }
   auto* surface = window.findChild<Surface*>();
+  if (!QTest::qWaitFor([&] { return surface->model.pendingDiagrams.isEmpty(); },
+                       30000))
+    return 27;
   auto& result = surface->model;
   if (!result.error.isEmpty()) return 3;
   Input input = window.OutputSnapshot();
-  auto output = Render(input);
+  auto output = RenderOutput(input);
+  auto web = RenderOutput(window.OutputSnapshot(true));
+  if (!output.diagramSources.isEmpty() &&
+      (std::any_of(output.diagramIssues.cbegin(), output.diagramIssues.cend(),
+                   [](const auto& issue) { return !issue.suggestion; }) ||
+       !web.html.contains("alt=\"Mermaid diagram\"")))
+    return 29;
+  if (!AtomicWrite("export.html", web.html.toUtf8()).isEmpty()) return 28;
   auto& doc = *output.doc;
   if (doc.pageCount() != result.doc->pageCount()) return 18;
   auto screen = result.doc->begin();

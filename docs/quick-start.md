@@ -23,8 +23,30 @@ Uncheck it to keep different passages in view while editing. Rechecking
 aligns the preview with the source. Markpad remembers the layout, divider
 position and scrolling preference when you close the window.
 
-Fenced blocks tagged `mermaid` display and export as source code in
-Markpad 1.0.6. Diagram rendering is unavailable in this version.
+## Formatting and diagrams
+
+Press **Ctrl+Alt+L** in any layout to format the whole document. In
+**Settings → Markdown**, choose heading spacing, blank lines around
+headings, removal of excess blank lines or padding in simple tables.
+An unclosed fence prevents formatting. Code inside fences stays unchanged.
+**Format on save** is optional. After saving, Undo restores the previous
+text in the editor; save again to update the file.
+
+Try this in Markdown and press **Alt+3**:
+
+````markdown
+```mermaid
+flowchart LR
+    A[Input] --> B[Output]
+```
+````
+
+Double-click the diagram or choose **Edit Diagram Source**. Correct errors
+in the selected block; **F8** shows the error location when available.
+If the local renderer is missing, restore the application files and choose
+**View → Retry Mermaid**. During export you can cancel or keep failed
+diagrams as listings. Turn off **Show Mermaid diagrams** under Markdown
+to use listings everywhere. HTML embeds PNG images for offline viewing.
 
 ## Markdown diagnostics
 

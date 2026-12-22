@@ -1,0 +1,112 @@
+[
+  {
+    "input": "basic.in.md",
+    "expected": "basic.out.md",
+    "changed": true
+  },
+  {
+    "input": "mixed.in.md",
+    "expected": "mixed.out.md",
+    "changed": true
+  },
+  {
+    "input": "table.in.md",
+    "expected": "table.out.md",
+    "changed": true
+  },
+  {
+    "input": "hardbreak.in.md",
+    "expected": "hardbreak.out.md",
+    "changed": false
+  },
+  {
+    "input": "literal.in.md",
+    "expected": "literal.out.md",
+    "changed": false
+  },
+  {
+    "input": "lists.in.md",
+    "expected": "lists.out.md",
+    "changed": false
+  },
+  {
+    "input": "ambiguous.in.md",
+    "expected": "ambiguous.out.md",
+    "changed": false
+  },
+  {
+    "input": "complex-table.in.md",
+    "expected": "complex-table.out.md",
+    "changed": false
+  },
+  {
+    "input": "unsafe.in.md",
+    "expected": "unsafe.out.md",
+    "changed": false
+  },
+  {
+    "input": "crlf.in.md",
+    "expected": "crlf.out.md",
+    "changed": true
+  },
+  {
+    "input": "isolated.in.md",
+    "expected": "isolated.out.md",
+    "changed": true
+  },
+  {
+    "input": "empty.in.md",
+    "expected": "empty.out.md",
+    "changed": false
+  },
+  {
+    "input": "adjacent.in.md",
+    "expected": "adjacent.out.md",
+    "changed": true
+  },
+  {
+    "input": "html.in.md",
+    "expected": "html.out.md",
+    "changed": false
+  },
+  {
+    "input": "protected.in.md",
+    "expected": "protected.out.md",
+    "changed": true
+  },
+  {
+    "input": "broken-fence.in.md",
+    "expected": "broken-fence.out.md",
+    "changed": false
+  },
+  {
+    "input": "bad-grammar.in.md",
+    "expected": "bad-grammar.out.md",
+    "changed": true
+  },
+  {
+    "input": "metadata.in.md",
+    "expected": "metadata.out.md",
+    "changed": true
+  },
+  {
+    "input": "nested-mermaid.in.md",
+    "expected": "nested-mermaid.out.md",
+    "changed": false
+  },
+  {
+    "input": "table-extra.in.md",
+    "expected": "table-extra.out.md",
+    "changed": false
+  },
+  {
+    "input": "cr-only.in.md",
+    "expected": "cr-only.out.md",
+    "changed": true
+  },
+  {
+    "input": "complex.in.md",
+    "expected": "complex.out.md",
+    "changed": true
+  }
+]
