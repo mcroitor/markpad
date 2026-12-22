@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "id": "javascript",
+  "lexer": "javascript",
+  "aliases": [
+    "javascript",
+    "js"
+  ]
+}

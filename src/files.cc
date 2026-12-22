@@ -265,6 +265,7 @@ void Window::Output(QString type) {
     }
   }
   auto input = Snapshot();
+  input.paper = true;
   input.export_html = html;
   QProgressDialog progress(tr("Preparing output…"), tr("Cancel"), 0, 0, this);
   progress.setWindowModality(Qt::WindowModal);

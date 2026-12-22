@@ -1,0 +1,330 @@
+[
+  {
+    "file": "cpp.md",
+    "lexer": "cpp",
+    "probes": [
+      {
+        "line": 2,
+        "fragment": "int",
+        "role": "type"
+      },
+      {
+        "line": 2,
+        "fragment": "42",
+        "role": "number"
+      },
+      {
+        "line": 2,
+        "fragment": "// ответ",
+        "role": "comment"
+      },
+      {
+        "line": 3,
+        "fragment": "return",
+        "role": "keyword"
+      }
+    ]
+  },
+  {
+    "file": "fences.md",
+    "lexer": "cpp",
+    "probes": [
+      {
+        "line": 3,
+        "fragment": "```",
+        "role": "comment"
+      },
+      {
+        "line": 4,
+        "fragment": "~~~",
+        "role": "comment"
+      },
+      {
+        "line": 5,
+        "fragment": "return",
+        "role": "keyword"
+      },
+      {
+        "line": 7,
+        "fragment": "Тема",
+        "role": null
+      }
+    ]
+  },
+  {
+    "file": "quote.md",
+    "lexer": "python",
+    "probes": [
+      {
+        "line": 2,
+        "fragment": "> ",
+        "role": null
+      },
+      {
+        "line": 2,
+        "fragment": "\"🦊\"",
+        "role": "string"
+      },
+      {
+        "line": 2,
+        "fragment": "# пример",
+        "role": "comment"
+      },
+      {
+        "line": 3,
+        "fragment": "return",
+        "role": "keyword"
+      }
+    ]
+  },
+  {
+    "file": "list.md",
+    "lexer": "json",
+    "probes": [
+      {
+        "line": 4,
+        "fragment": "\"x\"",
+        "role": "string"
+      },
+      {
+        "line": 4,
+        "fragment": "22",
+        "role": "number"
+      }
+    ]
+  },
+  {
+    "file": "bash.md",
+    "lexer": "bash",
+    "probes": [
+      {
+        "line": 2,
+        "fragment": "if",
+        "role": "keyword"
+      },
+      {
+        "line": 2,
+        "fragment": "\"$x\"",
+        "role": "string"
+      }
+    ]
+  },
+  {
+    "file": "php.md",
+    "lexer": "php",
+    "probes": [
+      {
+        "line": 2,
+        "fragment": "echo",
+        "role": "keyword"
+      },
+      {
+        "line": 2,
+        "fragment": "\"text\"",
+        "role": "string"
+      }
+    ]
+  },
+  {
+    "file": "js.md",
+    "lexer": "javascript",
+    "probes": [
+      {
+        "line": 2,
+        "fragment": "const",
+        "role": "keyword"
+      },
+      {
+        "line": 2,
+        "fragment": "\"https://x\"",
+        "role": "string"
+      }
+    ]
+  },
+  {
+    "file": "sql.md",
+    "lexer": "sql",
+    "probes": [
+      {
+        "line": 2,
+        "fragment": "select",
+        "role": "keyword"
+      },
+      {
+        "line": 2,
+        "fragment": "-- x",
+        "role": "comment"
+      }
+    ]
+  },
+  {
+    "file": "unknown.md",
+    "lexer": null,
+    "probes": [
+      {
+        "line": 2,
+        "fragment": "# $x$ **ok**",
+        "role": "plain"
+      }
+    ]
+  },
+  {
+    "file": "plain.md",
+    "lexer": null,
+    "probes": [
+      {
+        "line": 2,
+        "fragment": "return 42;",
+        "role": "plain"
+      }
+    ]
+  },
+  {
+    "file": "unclosed.md",
+    "lexer": "cpp",
+    "probes": [
+      {
+        "line": 2,
+        "fragment": "return",
+        "role": "keyword"
+      }
+    ]
+  },
+  {
+    "file": "empty.md",
+    "lexer": "cpp",
+    "probes": [
+      {
+        "line": 3,
+        "fragment": "return",
+        "role": null
+      }
+    ]
+  },
+  {
+    "file": "reset.md",
+    "lexer": "cpp",
+    "probes": [
+      {
+        "line": 2,
+        "fragment": "/* не закрыт",
+        "role": "comment"
+      },
+      {
+        "line": 6,
+        "fragment": "return",
+        "role": "keyword"
+      },
+      {
+        "line": 6,
+        "fragment": "7",
+        "role": "number"
+      }
+    ]
+  },
+  {
+    "file": "raw-string.md",
+    "lexer": "cpp",
+    "probes": [
+      {
+        "line": 2,
+        "fragment": "// строка",
+        "role": "string"
+      },
+      {
+        "line": 3,
+        "fragment": "/* всё ещё строка */",
+        "role": "string"
+      },
+      {
+        "line": 4,
+        "fragment": "return",
+        "role": "keyword"
+      }
+    ]
+  },
+  {
+    "file": "python-multiline.md",
+    "lexer": "python",
+    "probes": [
+      {
+        "line": 3,
+        "fragment": "> ",
+        "role": null
+      },
+      {
+        "line": 3,
+        "fragment": "# 🦊",
+        "role": "string"
+      },
+      {
+        "line": 4,
+        "fragment": "конец",
+        "role": "string"
+      },
+      {
+        "line": 5,
+        "fragment": "return",
+        "role": "keyword"
+      }
+    ]
+  },
+  {
+    "file": "php-fragment.md",
+    "lexer": "php",
+    "probes": [
+      {
+        "line": 2,
+        "fragment": "echo",
+        "role": "keyword"
+      },
+      {
+        "line": 2,
+        "fragment": "\"Текст\"",
+        "role": "string"
+      },
+      {
+        "line": 2,
+        "fragment": "// пример",
+        "role": "comment"
+      }
+    ]
+  },
+  {
+    "file": "sql-quotes.md",
+    "lexer": "sql",
+    "probes": [
+      {
+        "line": 2,
+        "fragment": "SELECT",
+        "role": "keyword"
+      },
+      {
+        "line": 2,
+        "fragment": "'It''s -- text'",
+        "role": "string"
+      }
+    ]
+  },
+  {
+    "file": "javascript-template.md",
+    "lexer": "javascript",
+    "probes": [
+      {
+        "line": 2,
+        "fragment": "const",
+        "role": "keyword"
+      },
+      {
+        "line": 3,
+        "fragment": "// y",
+        "role": "string"
+      },
+      {
+        "line": 4,
+        "fragment": "return",
+        "role": "keyword"
+      }
+    ]
+  }
+]

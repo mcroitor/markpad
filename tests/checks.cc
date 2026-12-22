@@ -4,6 +4,8 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QPainter>
 #include <QTemporaryDir>
 #include <QTest>
@@ -23,6 +25,209 @@ void Check(bool ok, QString name) {
     std::exit(1);
   }
   qInfo() << "PASS" << name;
+}
+void ListingChecks(QDir fixtures) {
+  using namespace listing;
+  QTemporaryDir profile;
+  Check(profile.isValid(), "highlight profile");
+  qputenv("MARKPAD_PROFILE", profile.path().toUtf8());
+  Config config;
+  Check(config.aliases.value("c++") == "cpp" &&
+            config.Colors(true, false)[Keyword] == QColor("#46236C"),
+        "embedded defaults");
+  config.Reload();
+  Check(config.error.isEmpty() && config.styles.contains("ink"),
+        "external profiles: " + config.error);
+  QList<Formula> formulas;
+  const auto cases =
+      QJsonDocument::fromJson(Read(fixtures.filePath("cases.json"))).array();
+  Check(cases.size() == 18, "all listing fixtures");
+  for (const auto& value : cases) {
+    const auto item = value.toObject();
+    auto name = item["file"].toString();
+    auto source =
+        Text::Parse(QString::fromUtf8(Read(fixtures.filePath(name)))).body;
+    const auto fences = CodeFences(source, config, formulas);
+    Check(!fences.empty() && fences.first().lexer == item["lexer"].toString(),
+          name);
+    QList<QString> roles(source.size());
+    for (const auto& f : fences) {
+      int last = 0;
+      for (auto t : f.tokens) {
+        if (t.start != last || t.end <= t.start || t.end > f.literal.size() ||
+            f.literal[t.start].isLowSurrogate())
+          qFatal("invalid UTF-16 range");
+        last = t.end;
+        for (auto l : f.lines)
+          for (int i = qMax(l.literal, t.start);
+               i < qMin(l.literal + l.length, t.end); ++i)
+            roles[l.source + i - l.literal] = names[t.role];
+      }
+      Check(last == f.literal.size(), name + " complete coverage");
+    }
+    for (auto entry : item["probes"].toArray()) {
+      const auto probe = entry.toObject();
+      int pos = 0;
+      for (int i = 1; i < probe["line"].toInt(); ++i)
+        pos = source.indexOf('\n', pos) + 1;
+      auto fragment = probe["fragment"].toString();
+      int start = source.indexOf(fragment, pos);
+      Check(start >= pos && !source.mid(pos, start - pos).contains('\n') &&
+                std::all_of(roles.cbegin() + start,
+                            roles.cbegin() + start + fragment.size(),
+                            [&](const QString& r) {
+                              return r == probe["role"].toString();
+                            }),
+            name + ": " + fragment);
+    }
+  }
+  config.enabled = false;
+  auto map =
+      CodeFences("> ```cpp\n> \tint x;\n>\n> ```\n\n~~~py\n", config, formulas);
+  Check(map.size() == 2 && map[0].closed && !map[1].closed &&
+            map[0].lines.size() == 2 && map[0].tokens.isEmpty(),
+        "independent map, tab and blank line");
+  config.enabled = true;
+  auto broken = config;
+  broken.aliases["missing"] = "unavailable";
+  const auto isolated = CodeFences(
+      "```missing\nreturn;\n```\n```cpp\nreturn;\n```", broken, formulas);
+  Check(isolated.size() == 2 && !isolated[0].error.isEmpty() &&
+            isolated[0].tokens.first().role == Plain &&
+            isolated[1].tokens.first().role == Keyword,
+        "lexer failure is limited to one block");
+  const auto root = Config::Folder();
+  auto write = [&](QString path, QByteArray data) {
+    QFile f(root + path);
+    if (!QDir().mkpath(QFileInfo(f).absolutePath()) ||
+        !f.open(QFile::WriteOnly) || f.write(data) != data.size())
+      qFatal("test file");
+  };
+  const QString style = "/styles/custom.json";
+  auto data = Read(":/modules/highlights/styles/classic.json");
+  data.replace("classic", "course").replace("#46236C", "#702020");
+  write(style, data);
+  config.id = "course";
+  config.Reload();
+  Check(config.id == "course" &&
+            config.Colors(true, false)[Keyword] == QColor("#702020") &&
+            config.Colors(false, true)[Keyword] == QColor("#DCB6FF"),
+        "print override");
+  auto snapshot = config;
+  write(style, data.replace("#702020", "invalid"));
+  config.Reload();
+  Check(config.error.contains("custom.json") &&
+            config.Colors(true, false)[Keyword] == QColor("#702020"),
+        "last good style");
+  QFile::remove(root + style);
+  config.Reload();
+  Check(config.id == "classic" && !config.error.isEmpty() &&
+            snapshot.id == "course",
+        "deleted style and immutable snapshot");
+  Input paper;
+  paper.paper = true;
+  paper.source = "```cpp\nreturn 42;\n```";
+  paper.style.highlights = snapshot;
+  auto colored = Render(paper);
+  auto firstInk = [](const Rendered& result) {
+    const auto formats = result.doc->begin().layout()->formats();
+    return formats.isEmpty() ? QColor()
+                             : formats.first().format.foreground().color();
+  };
+  Check(firstInk(colored) == QColor("#702020") && colored.spans.size() == 1 &&
+            colored.spans.first().fenced && colored.spans.first().direct,
+        "paper snapshot and single editing span");
+  paper.style.highlights.mono = true;
+  Check(firstInk(Render(paper)) == Qt::black, "monochrome paper");
+  paper.style.highlights.enabled = false;
+  auto disabled = Render(paper);
+  Check(!firstInk(disabled).isValid() && disabled.html == colored.html,
+        "disabled highlighting and stable HTML");
+  QByteArray lang =
+      R"({"version":1,"id":"extra","lexer":"cpp","aliases":["example"]})";
+  write("/languages/a.json", lang);
+  config.Reload();
+  Check(config.aliases.value("example") == "cpp", "user alias");
+  write("/languages/b.json", QByteArray(lang).replace("extra", "another"));
+  config.Reload();
+  Check(!config.error.isEmpty() && config.aliases.value("example") == "cpp",
+        "retain good alias on conflict");
+  Config fresh;
+  fresh.Reload();
+  Check(!fresh.aliases.contains("example"),
+        "reject both conflicting profiles on startup");
+  write("/languages/b.json", lang.replace(":1", ":2"));
+  fresh.Reload();
+  Check(fresh.error.contains("version") && fresh.aliases.contains("example"),
+        "unknown version");
+  write("/languages/b.json", QByteArray(65537, ' '));
+  fresh.Reload();
+  Check(fresh.error.contains("64 KiB"), "reject oversized file");
+  write("/languages/b.json", QByteArray(1, char(0xff)));
+  fresh.Reload();
+  Check(fresh.error.contains("UTF-8"), "reject invalid encoding");
+}
+void BlockSpacingChecks() {
+  for (int width : {0, 480}) {
+    for (int leading : {100, 115, 150}) {
+      Input in;
+      in.width = width;
+      in.style.leading = leading;
+      in.style.spacing = 18;
+      in.source = "Line  \nLine\n\n- Line\n  - Line\n  - Line\n- Line\n\nAfter";
+      auto view = Render(in);
+      auto* layout = view.doc->documentLayout();
+      auto para = view.doc->begin();
+      auto top = [&](QTextBlock b) {
+        return layout->blockBoundingRect(b).top() + b.layout()->lineAt(0).y();
+      };
+      const auto first = top(para);
+      const auto step = para.layout()->lineAt(1).y() - para.layout()->lineAt(0).y();
+      auto block = para.next();
+      Check(qAbs(top(block) - first - 2 * step - in.style.spacing) < 1,
+            "paragraph spacing before list");
+      for (int i = 0; i < 4; ++i) {
+        const auto gap = top(block.next()) - top(block);
+        Check(qAbs(gap - step - (i == 3 ? in.style.spacing : 0)) < 1,
+              "nested list follows line spacing; final margin retained");
+        block = block.next();
+      }
+      for (QString text : {"1. One\n2. Two", "- [ ] One\n- [x] Two",
+                           "- One\n\n- Two"}) {
+        in.source = text;
+        auto list = Render(in);
+        auto one = list.doc->begin();
+        Check(one.blockFormat().bottomMargin() == 0 &&
+                  one.blockFormat().lineHeight() == leading &&
+                  one.next().blockFormat().bottomMargin() == in.style.spacing,
+              "ordered, task and loose list margins");
+      }
+      in.style.fonts[0] = in.style.codeBlock;
+      for (QString text : {"```cpp\nLine\nLine\n\nLine\n```",
+                           "    Line\n    Line\n\n    Line"}) {
+        in.source = "Line  \nLine\n\n" + text + "\n\nAfter";
+        for (int pad : {0, 8}) {
+          in.style.codePadding = pad;
+          auto code = Render(in);
+          auto* doc = code.doc.get();
+          auto* layout = doc->documentLayout();
+          layout->documentSize();
+          auto* lines = doc->begin().layout();
+          auto step = lines->lineAt(1).y() - lines->lineAt(0).y();
+          auto b = code.codeBlocks.first().first;
+          for (int i = 0; i < 3; ++i, b = b.next()) {
+            auto gap = layout->blockBoundingRect(b.next()).top() -
+                       layout->blockBoundingRect(b).top();
+            Check(qAbs(gap - step) < 1 && b.blockFormat().bottomMargin() == 0,
+                  "code lines and blank lines follow paragraph leading");
+          }
+          Check(b == code.codeBlocks.first().last &&
+                    b.blockFormat().bottomMargin() == in.style.spacing + pad,
+                "spacing and padding after code");
+        }
+      }
+    }
+  }
 }
 void FormulaChecks() {
   Input in;
@@ -173,6 +378,7 @@ void FormulaChecks() {
 int main(int argc, char** argv) {
   QApplication app(argc, argv);
   FormulaChecks();
+  BlockSpacingChecks();
   {
     Session s;
     s.text = Text::Parse("Кот 🐈\r\nкот\nкот");
@@ -204,6 +410,7 @@ int main(int argc, char** argv) {
   QTemporaryDir tmp;
   Check(tmp.isValid(), "temporary profile");
   QDir dir(argv[1]);
+  ListingChecks(dir.filePath("1.0.5"));
   for (auto file : dir.entryList({"*.md", "*.svg"}, QDir::Files))
     Check(QFile::copy(dir.filePath(file), tmp.filePath(file)), file);
   QDir::setCurrent(tmp.path());

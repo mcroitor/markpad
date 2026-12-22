@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Markpad VERSION 1.0.4 LANGUAGES CXX)
+project(Markpad VERSION 1.0.5 LANGUAGES CXX)
 option(MARKPAD_STATIC "Use static Qt and dynamic TeXRender with MSYS2 MinGW" OFF)
 if(MARKPAD_STATIC)
   if(NOT MINGW)
@@ -40,7 +40,16 @@ file(STRINGS "${GFM_INCLUDE}/cmark-gfm_version.h" GFM_VERSION_LINE
 if(NOT GFM_VERSION_LINE)
   message(FATAL_ERROR "Expected cmark-gfm 0.29.0.gfm.13 from tools/deps.py")
 endif()
-add_library(document STATIC src/session.cc src/markdown.cc)
+add_library(document STATIC src/session.cc src/markdown.cc src/highlights.cc src/lexer.cc)
+file(GLOB language_files CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+     modules/highlights/languages/*.json)
+qt_add_resources(document default_highlights PREFIX "/"
+  FILES modules/highlights/styles/classic.json ${language_files})
+add_custom_target(highlight_data ALL
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+    "${CMAKE_CURRENT_SOURCE_DIR}/modules/highlights"
+    "$<TARGET_FILE_DIR:markpad>/modules/highlights" VERBATIM)
+add_dependencies(document highlight_data)
 if(WIN32)
   add_dependencies(document texrender_runtime)
 endif()

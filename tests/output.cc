@@ -2,6 +2,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QPainter>
 #include <QPdfWriter>
@@ -29,6 +30,8 @@ int main(int argc, char** argv) {
   QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
                      profile.path());
   Preferences prefs;
+  prefs.style.highlights.enabled = !qEnvironmentVariableIsSet("MARKPAD_NO_HIGHLIGHT");
+  prefs.style.highlights.mono = qEnvironmentVariableIsSet("MARKPAD_MONO");
   prefs.recovery = false;
   prefs.style.numbers = true;
   prefs.style.contents = true;
@@ -39,13 +42,62 @@ int main(int argc, char** argv) {
   if (!QTest::qWaitForWindowExposed(&window)) return 9;
   // Exercise the same unsaved revision for every zoom and output device.
   auto* source = window.findChild<QPlainTextEdit*>("source");
+  if (qEnvironmentVariableIsSet("MARKPAD_CODE_BENCH")) {
+    for (int lines : {1, 10000}) {
+      QString body =
+          "```cpp\n" + QString("return 42;\n").repeated(lines) + "```\n";
+      source->setPlainText(body.repeated(lines == 1 ? 100 : 1));
+      app.processEvents();
+      auto cursor = source->textCursor();
+      cursor.setPosition(14);
+      source->setTextCursor(cursor);
+      QElapsedTimer timer;
+      timer.start();
+      for (int i = 0; i < 10; ++i) {
+        source->insertPlainText("1");
+        app.processEvents();
+      }
+      const auto typing = timer.restart();
+      window.findChild<QAction*>("mode2")->trigger();
+      app.processEvents();
+      const auto switching = timer.restart();
+      {
+        Input input;
+        input.source = source->toPlainText();
+        input.paper = true;
+        auto output = Render(input);
+        QPdfWriter writer("bench.pdf");
+        auto page = input.style.page;
+        page.setMode(QPageLayout::FullPageMode);
+        writer.setPageLayout(page);
+        if (!PaintPages(writer, *output.doc, input.style, 1)) return 5;
+      }
+      qInfo() << lines << "lines/block, ms: ten edits, Paged, PDF" << typing
+              << switching << timer.elapsed();
+      window.findChild<QAction*>("mode0")->trigger();
+    }
+    return 0;
+  }
   source->moveCursor(QTextCursor::End);
   source->insertPlainText("\n\nUNSAVED-REVISION");
   window.findChild<QAction*>("mode2")->trigger();
   auto* surface = window.findChild<Surface*>();
   auto& result = surface->model;
   if (!result.error.isEmpty()) return 3;
-  auto& doc = *result.doc;
+  Input input;
+  input.source = source->toPlainText();
+  input.path = path;
+  input.style = prefs.style;
+  input.paper = true;
+  auto output = Render(input);
+  auto& doc = *output.doc;
+  if (doc.pageCount() != result.doc->pageCount()) return 18;
+  auto screen = result.doc->begin();
+  for (auto b = doc.begin(); b.isValid(); b = b.next(), screen = screen.next())
+    if (!screen.isValid() ||
+        doc.documentLayout()->blockBoundingRect(b) !=
+            result.doc->documentLayout()->blockBoundingRect(screen))
+      return 19;
   auto layout = prefs.style.page;
   layout.setMode(QPageLayout::FullPageMode);
   QFile map("anchors.tsv");
@@ -64,6 +116,31 @@ int main(int argc, char** argv) {
   QTextStream coords(&objects);
   const auto margin = prefs.style.page.paintRectPoints().topLeft();
   const double height = doc.pageSize().height();
+  const bool listingTest = path.endsWith("/1.0.5/pages.md");
+  QList<QPair<int, QRect>> probes;
+  if (listingTest && prefs.style.highlights.enabled) {
+    input.style.highlights.enabled = false;
+    auto plain = Render(input);
+    if (plain.doc->pageCount() != doc.pageCount()) return 20;
+    for (int n : {1, 80, 160}) {
+      auto label = QString("int x%1 = ").arg(n);
+      auto b = doc.find(label).block();
+      auto before = plain.doc->find(label).block();
+      if (!b.isValid() || !before.isValid()) return 21;
+      auto rect = doc.documentLayout()->blockBoundingRect(b);
+      if (rect != plain.doc->documentLayout()->blockBoundingRect(before))
+        return 22;
+      auto line = b.layout()->lineAt(0);
+      double y = rect.y() + line.y();
+      int page = int(y / height);
+      auto x = rect.x() + margin.x();
+      probes.append({page, QRectF(2 * (x + line.cursorToX(0)),
+                                  2 * (y - page * height + margin.y()),
+                                  2 * (line.cursorToX(3) - line.cursorToX(0)),
+                                  2 * line.height())
+                               .toAlignedRect()});
+    }
+  }
   for (const auto& span : result.spans) {
     if (span.kind != "formula" || span.visual.b - span.visual.a != 1) continue;
     auto block = doc.findBlock(span.visual.a);
@@ -92,9 +169,11 @@ int main(int argc, char** argv) {
       return 11;
     if (!window.grab().save(QString("zoom-%1.png").arg(scale))) return 12;
     int index = 0;
-    for (auto block = doc.begin(); block.isValid(); block = block.next()) {
+    for (auto block = result.doc->begin(); block.isValid();
+         block = block.next()) {
       if (index >= reference.size() ||
-          doc.documentLayout()->blockBoundingRect(block) != reference[index++])
+          result.doc->documentLayout()->blockBoundingRect(block) !=
+              reference[index++])
         return 13;
     }
     if (index != reference.size()) return 14;
@@ -109,6 +188,21 @@ int main(int argc, char** argv) {
       painter.scale(2, 2);
       DrawPage(painter, doc, prefs.style, i);
       painter.end();
+      for (const auto& [page, box] : std::as_const(probes)) {
+        if (page != i) continue;
+        auto expected =
+            prefs.style.highlights.Colors(true, false)[listing::Type];
+        int hits = 0;
+        for (int y = box.top(); y <= box.bottom(); ++y)
+          for (int x = box.left(); x <= box.right(); ++x) {
+            auto pixel = image.pixelColor(x, y);
+            if (qAbs(pixel.red() - expected.red()) <= 12 &&
+                qAbs(pixel.green() - expected.green()) <= 12 &&
+                qAbs(pixel.blue() - expected.blue()) <= 12)
+              ++hits;
+          }
+        if (!hits) return 23;
+      }
       if (!image.save(QString("map-%1-%2.png").arg(z).arg(i))) return 7;
     }
     if (capture) {

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "sql",
+  "lexer": "sql",
+  "aliases": [
+    "sql"
+  ]
+}

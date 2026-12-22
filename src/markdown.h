@@ -9,10 +9,12 @@
 #include <array>
 #include <memory>
 
+#include "highlights.h"
 #include "session.h"
 
 enum class FormulaFont { Normal, Bold, Italic, BoldItalic };
 struct Style {
+  listing::Config highlights;
   QPageLayout page{QPageSize(QPageSize::A4), QPageLayout::Portrait,
                    QMarginsF(20, 20, 20, 20), QPageLayout::Millimeter};
   std::array<QFont, 7> fonts;
@@ -54,8 +56,11 @@ struct Rendered {
   std::unique_ptr<QTextDocument> doc;
   struct CodeBlock {
     QTextBlock first, last;
+    bool colored = false;
   };
   QList<CodeBlock> codeBlocks;
+  bool darkCode = false;
+  QString listingError;
   QList<Span> spans;
   QList<Formula> formulas;
   QList<Span> elements;
@@ -76,7 +81,11 @@ struct Input {
   int width = 0;  // zero = paginated, otherwise continuous width in points
   bool export_html = false;
   bool separators = false;
+  bool paper = false, darkCode = false;
 };
+QList<listing::Fence> CodeFences(const QString& source,
+                                 const listing::Config& config,
+                                 QList<Formula>& formulas);
 Rendered Render(const Input& input);
 struct OutlineEntry {
   enum Kind { Heading, Table, Image, Link } kind;

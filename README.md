@@ -28,6 +28,11 @@ Hotkey `Alt+3`.Check how text and illustrations will appear on paper and insert 
 
 In **Edit → Settings → WYSIWYG**, adjust code block padding (default 8 pt, range 0–48 pt) for both views, PDF and print. You can also enable a border, choose its color and toggle a gray background. The border and background appear only on screen. The gray fill inverts in dark themes.
 
+**Edit → Settings → Code highlighting** controls fenced C++, Python, Bash,
+PHP, SQL, JSON and JavaScript listings in all three views. Choose Classic or
+Ink, load a [custom style or language alias](docs/quick-start.md#code-highlighting),
+and select color or monochrome output for PDF and printing.
+
 ## Installation
 
 Choose a package on the [releases page](https://github.com/mcroitor/markpad/releases).

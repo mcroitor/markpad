@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "json",
+  "lexer": "json",
+  "aliases": [
+    "json"
+  ]
+}

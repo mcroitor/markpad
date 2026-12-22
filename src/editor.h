@@ -80,6 +80,7 @@ class Window : public QMainWindow {
  public:
   Window();
   void Start(QString path);
+  const Session& Document() const { return session; }
 
  protected:
   void closeEvent(QCloseEvent*) override;
@@ -89,6 +90,7 @@ class Window : public QMainWindow {
   Session session;
   Preferences prefs;
   QPlainTextEdit* code;
+  std::function<void()> refreshHighlight;
   QTreeWidget* outline;
   QTimer outline_timer;
   void SetupOutline(QMenu* view);
