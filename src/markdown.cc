@@ -266,7 +266,8 @@ class ParsedSource {
     return root;
   }
 
-  listing::Fence Fence(Node* node, const listing::Config& config) const {
+  listing::Fence Fence(Node* node, const listing::Config& config,
+                       bool highlight = true) const {
     listing::Fence f;
     const int first = cmark_node_get_start_line(node);
     auto lineStart = [&](int line) { return offsets[starts[line]]; };
@@ -311,7 +312,7 @@ class ParsedSource {
       f.closed = end - start >= 3;
       if (f.closed) f.closing = {start, end};
     }
-    if (config.enabled && !f.literal.isEmpty()) {
+    if (highlight && config.enabled && !f.literal.isEmpty()) {
       try {
         f.tokens = listing::Lex(f.lexer, f.literal);
       } catch (const std::exception& e) {
@@ -1203,11 +1204,16 @@ class Builder : private ParsedSource {
         cur.setBlockFormat(format);
         result.codeBlocks.append({firstLine, cur.block()});
       }
-      if (fenced && !raw.isEmpty()) {
-        result.spans.last().fenced = true;
+      if (fenced) {
+        if (!raw.isEmpty()) result.spans.last().fenced = true;
         const auto& config = in.style.highlights;
-        if (config.enabled && !in.export_html) {
-          const auto fence = Fence(n, config);
+        const auto fence = Fence(n, config, !in.export_html);
+        auto& listingBlock = result.codeBlocks.last();
+        listingBlock.kind = listing::Classify(fence);
+        listingBlock.presentation = listing::ChoosePresentation(fence, false);
+        if (!raw.isEmpty() && !result.spans.last().direct)
+          listingBlock.sourceLines = fence.lines;
+        if (!raw.isEmpty() && config.enabled && !in.export_html) {
           if (result.listingError.isEmpty()) result.listingError = fence.error;
           const auto colors = config.Colors(in.paper, in.darkCode);
           auto token = fence.tokens.cbegin();

@@ -26,6 +26,84 @@ void Check(bool ok, QString name) {
   }
   qInfo() << "PASS" << name;
 }
+void MermaidChecks(QDir dir) {
+  using namespace listing;
+  auto cases =
+      QJsonDocument::fromJson(Read(dir.filePath("cases.json"))).array();
+  Check(cases.size() == 14, "Mermaid fixtures");
+  Input input;
+  auto& config = input.style.highlights;
+  for (bool enabled : {true, false}) {
+    config.enabled = enabled;
+    if (!enabled) config.aliases.clear();
+    for (const auto& value : cases) {
+      auto item = value.toObject();
+      auto name = item["file"].toString();
+      input.source =
+          Text::Parse(QString::fromUtf8(Read(dir.filePath(name)))).body;
+      QList<Formula> formulas;
+      auto fences = CodeFences(input.source, config, formulas);
+      if (item["kind"].isNull()) {
+        Check(fences.isEmpty(), name);
+        continue;
+      }
+      Check(fences.size() == 1 && formulas.isEmpty(), name);
+      const auto& f = fences.first();
+      bool eligible = item["eligible"].toBool();
+      Check(
+          (Classify(f) == FenceKind::Mermaid) == (item["kind"] == "mermaid") &&
+              f.language == item["language"].toString() &&
+              f.closed == item["closed"].toBool() &&
+              f.literal == item["literal"].toString() &&
+              EligibleForDiagram(f) == eligible &&
+              ChoosePresentation(f, false) == Presentation::Listing &&
+              (ChoosePresentation(f, true) == Presentation::Diagram) ==
+                  eligible,
+          name + " classification");
+      Check(f.lines.size() == f.literal.count('\n') &&
+                QString("`~").contains(input.source.at(f.opening.a)) &&
+                (!f.closed || (f.closing.a > f.opening.b &&
+                               input.source.at(f.closing.a) ==
+                                   input.source.at(f.opening.a))),
+            name + " fences");
+      for (auto line : f.lines)
+        Check(input.source.mid(line.source, line.length) ==
+                  f.literal.mid(line.literal, line.length),
+              name + " source map");
+      auto rendered = Render(input);
+      Check(rendered.codeBlocks.size() == 1 &&
+                rendered.codeBlocks.first().kind == Classify(f) &&
+                rendered.codeBlocks.first().presentation ==
+                    Presentation::Listing &&
+                MarkdownDiagnostics(input.source).size() == int(!f.closed),
+            name + " literal listing");
+    }
+  }
+  Session s;
+  s.Edit({}, "- ```cpp\n  A\n  ```", {});
+  auto check = [&](FenceKind kind, bool closed) {
+    QList<Formula> formulas;
+    auto fences = CodeFences(s.text.body, config, formulas);
+    Check(
+        fences.size() == 1 && Classify(fences.first()) == kind &&
+            fences.first().closed == closed &&
+            fences.first().literal == "A\n" &&
+            fences.first().lines.first().source == s.text.body.lastIndexOf('A'),
+        "list fence after edit");
+  };
+  check(FenceKind::Code, true);
+  s.Edit({5, 8}, "MeRmAiD", {});
+  check(FenceKind::Mermaid, true);
+  int end = s.text.body.size();
+  s.Edit({end - 5, end}, {}, {});
+  check(FenceKind::Mermaid, false);
+  s.Undo();
+  check(FenceKind::Mermaid, true);
+  s.Undo();
+  check(FenceKind::Code, true);
+  s.Undo(true);
+  check(FenceKind::Mermaid, true);
+}
 void ListingChecks(QDir fixtures) {
   using namespace listing;
   QTemporaryDir profile;
@@ -466,6 +544,7 @@ int main(int argc, char** argv) {
   Check(tmp.isValid(), "temporary profile");
   QDir dir(argv[1]);
   ListingChecks(dir.filePath("1.0.5"));
+  MermaidChecks(dir.filePath("mermaid"));
   DiagnosticChecks(dir.filePath("1.0.6"));
   for (auto file : dir.entryList({"*.md", "*.svg"}, QDir::Files))
     Check(QFile::copy(dir.filePath(file), tmp.filePath(file)), file);

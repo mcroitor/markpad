@@ -11,6 +11,8 @@
 #include <QHelpEvent>
 #include <QInputDialog>
 #include <QInputMethodEvent>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
@@ -19,6 +21,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QSplitter>
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QTemporaryDir>
@@ -42,6 +45,233 @@ QByteArray Read(QString path) {
   Check(f.open(QFile::ReadOnly), "open reference");
   return f.readAll();
 }
+// Existing editing scenarios require a single, editable pane.
+void Run(Window& window, QString id) {
+  auto action = [&](QString key) { return window.findChild<QAction*>(key); };
+  if (id == "mode0") {
+    if (!action(id)->isChecked()) action(id)->trigger();
+    for (auto key : {"mode1", "mode2"})
+      if (action(key)->isChecked()) action(key)->trigger();
+  } else if (id == "mode1" || id == "mode2") {
+    if (!action(id)->isChecked()) action(id)->trigger();
+    if (action("mode0")->isChecked()) action("mode0")->trigger();
+  } else {
+    action(id)->trigger();
+  }
+}
+void SplitChecks(QDir fixtures, QDir temp) {
+  const QStringList names{"M", "C", "P", "MC", "MP"};
+  auto transitions =
+      QJsonDocument::fromJson(Read(fixtures.filePath("views.json"))).array();
+  const auto path = temp.filePath("roundtrip.md");
+  auto original = Read(fixtures.filePath("roundtrip.md"));
+  Check(AtomicWrite(path, original).isEmpty(), "roundtrip fixture");
+  Window w;
+  w.show();
+  w.Start(path);
+  Check(QTest::qWaitForWindowExposed(&w), "split window");
+  auto* source = w.findChild<QPlainTextEdit*>("source");
+  auto* v = w.findChild<Surface*>();
+  auto* panes = w.findChild<QSplitter*>("editors");
+  auto* sync = w.findChild<QAction*>("syncScroll");
+  auto action = [&](int i) {
+    return w.findChild<QAction*>("mode" + QString::number(i));
+  };
+  auto button = [&](int i) -> QToolButton* {
+    for (auto* b : w.findChildren<QToolButton*>())
+      if (b->defaultAction() == action(i)) return b;
+    return nullptr;
+  };
+  QSet<QString> visited;
+  for (const auto& value : transitions) {
+    auto row = value.toObject();
+    auto before = row["before"].toString(), after = row["after"].toString();
+    auto state = Layout(names.indexOf(before));
+    int key = names.indexOf(row["action"].toString());
+    Check(names.at(int(Toggle(state, ViewAction(key)))) == after &&
+              names.at(int(EnsureMarkdown(state))) ==
+                  (before.contains('M') ? before : "M" + before) &&
+              EnsureMarkdown(EnsureMarkdown(state)) == EnsureMarkdown(state),
+          "layout matrix");
+    Run(w, "mode" + QString::number(before.size() == 1 ? int(state) : 0));
+    if (before.size() == 2) action(before == "MC" ? 1 : 2)->trigger();
+    if (key == 0)
+      QTest::mouseClick(button(key), Qt::LeftButton);
+    else if (key == 1)
+      action(key)->trigger();
+    else
+      QTest::keyClick(w.focusWidget(), Qt::Key_3, Qt::AltModifier);
+    QApplication::processEvents();
+    QString checked;
+    for (int i = 0; i < 3; ++i) {
+      if (action(i)->isChecked()) checked += names[i];
+      Check(button(i)->isChecked() == action(i)->isChecked() &&
+                qobject_cast<QMenu*>(action(i)->parent())
+                    ->actions()
+                    .contains(action(i)),
+            "toolbar matches menu");
+    }
+    Check(checked == after && source->isVisible() == after.contains('M') &&
+              v->isVisible() == (after != "M") &&
+              v->readOnly == (after.size() == 2) &&
+              sync->isEnabled() == v->readOnly &&
+              w.focusWidget() ==
+                  (source->isVisible() ? static_cast<QWidget*>(source) : v),
+          qPrintable(before + " -> " + after));
+    visited.insert(after);
+  }
+  Run(w, "save");
+  Check(visited.size() == 5 && transitions.size() == 15 &&
+            !w.Document().CanUndo() && Read(path) == original,
+        "all layouts preserve original bytes");
+  Run(w, "mode0");
+  auto cursor = source->textCursor();
+  cursor.setPosition(5);
+  cursor.setPosition(1, QTextCursor::KeepAnchor);
+  source->setTextCursor(cursor);
+  for (int key : {2, 1, 1})
+    QTest::keyClick(source, Qt::Key(Qt::Key_1 + key), Qt::AltModifier);
+  Check(!v->isVisible() && source->textCursor().anchor() == 5 &&
+            source->textCursor().position() == 1,
+        "reverse source selection");
+  for (bool keyboard : {false, true}) {
+    for (int i : {2, 1, 0, 2, 0, 2}) {
+      if (keyboard)
+        QTest::keyClick(w.focusWidget(), Qt::Key(Qt::Key_1 + i),
+                        Qt::AltModifier);
+      else
+        QTest::mouseClick(button(i), Qt::LeftButton);
+    }
+    Check(action(0)->isChecked() && !v->isVisible(),
+          "toolbar and keyboard cycle");
+  }
+  action(1)->trigger();
+  Run(w, "find");
+  auto* field = qobject_cast<QLineEdit*>(w.focusWidget());
+  action(2)->trigger();
+  Check(field && field == w.focusWidget(), "preserve search focus");
+  QTest::keyClick(field, Qt::Key_Escape);
+  action(2)->trigger();
+  w.Start(fixtures.filePath("scroll.md"));
+  auto body = source->toPlainText();
+  for (int key : {1, 2}) {
+    action(key)->trigger();
+    QApplication::processEvents();
+    Check(qAbs(panes->sizes()[0] - panes->sizes()[1]) <= 2, "equal split");
+    source->verticalScrollBar()->setValue(0);
+    if (qEnvironmentVariableIsSet("MARKPAD_SHOTS"))
+      w.grab().save(qEnvironmentVariable("MARKPAD_SHOTS") +
+                    (key == 1 ? "/MC.png" : "/MP.png"));
+    const auto revision = w.Document().revision;
+    v->setFocus();
+    QTest::keyClick(v, Qt::Key_A, Qt::ControlModifier);
+    QTest::keyClick(v, Qt::Key_C, Qt::ControlModifier);
+    Check(QApplication::clipboard()->text().contains("line_100") &&
+              !w.findChild<QAction*>("row+")->isEnabled() &&
+              !w.findChild<QAction*>("paste")->isEnabled(),
+          "preview copy only");
+    QTest::keyClicks(v, "abc");
+    QTest::keyClick(v, Qt::Key_V, Qt::ControlModifier);
+    QTest::keyClick(v, Qt::Key_X, Qt::ControlModifier);
+    QTest::keyClick(v, Qt::Key_B, Qt::ControlModifier);
+    Run(w, "row+");
+    for (auto key : {Qt::Key_Delete, Qt::Key_Backspace, Qt::Key_Return})
+      QTest::keyClick(v, key);
+    QInputMethodEvent ime;
+    ime.setCommitString("edit");
+    QApplication::sendEvent(v, &ime);
+    Check(w.Document().revision == revision && !w.Document().Dirty() &&
+              !w.Document().CanUndo() && w.Document().pos.b == 0,
+          "preview rejects edits");
+    source->setFocus();
+    auto left = [&](QString label) {
+      int pos = body.indexOf(label);
+      Check(pos >= 0, "scroll target");
+      auto block = source->document()->findBlock(pos);
+      source->verticalScrollBar()->setValue(block.firstLineNumber());
+      QApplication::processEvents();
+    };
+    left("## Раздел 05");
+    Check(qAbs(v->TopSource() - body.indexOf("## Раздел 05")) < 12,
+          "source to preview");
+    v->ScrollToSource(body.indexOf("line_100"));
+    QApplication::processEvents();
+    Check(
+        source->cursorForPosition({0, 0}).block().text().contains("line_100") &&
+            w.Document().pos.b == 0 && w.focusWidget() == source,
+        "listing to source");
+    left("## Раздел 09");
+    Check(qAbs(v->TopSource() - body.indexOf("## Раздел 09")) < 12,
+          "page break anchor");
+  }
+  sync->trigger();
+  v->ScrollToSource(body.indexOf("## Раздел 08"));
+  auto c = source->textCursor();
+  c.setPosition(body.indexOf("Начало раздела 02") + 2);
+  source->setTextCursor(c);
+  source->insertPlainText("xyz");
+  Check(QTest::qWaitFor(
+            [&] { return v->model.doc->toPlainText().contains("xyz"); }),
+        "delayed preview");
+  panes->setSizes({400, 600});
+  QApplication::processEvents();
+  action(1)->trigger();
+  Check(qAbs(v->TopSource() - body.indexOf("## Раздел 08")) < 15,
+        "independent anchor");
+  sync->trigger();
+  Check(v->TopSource() < body.indexOf("## Раздел 03"), "relink to source");
+  action(2)->trigger();
+  source->insertPlainText("j");
+  action(0)->trigger();
+  QTest::keyClick(v, Qt::Key_K);
+  Check(w.Document().text.body.contains("xyzjk"),
+        "fresh model on immediate exit");
+  action(0)->trigger();
+  v->setFocus();
+  for (int i = 0; i < 3; ++i) Run(w, "undo");
+  Check(source->toPlainText() == body && w.focusWidget() == source &&
+            !w.Document().Dirty(),
+        "shared undo");
+  source->insertPlainText("late");
+  QTimer::singleShot(0, &w, [] {
+    auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+    Check(box && box->button(QMessageBox::Discard), "discard pending edit");
+    box->button(QMessageBox::Discard)->click();
+  });
+  w.Start(path);
+  Check(!v->model.doc->toPlainText().contains("line_100") &&
+            source->toPlainText() == w.Document().text.body,
+        "new file replaces preview");
+  sync->trigger();
+  panes->setSizes({350, 650});
+  emit panes->splitterMoved(panes->sizes()[0], 1);
+  w.close();
+  Window restored;
+  restored.show();
+  restored.Start(path);
+  Check(QTest::qWaitForWindowExposed(&restored) &&
+            restored.findChild<Surface*>()->readOnly &&
+            restored.findChild<Surface*>()->paged &&
+            !restored.findChild<QAction*>("syncScroll")->isChecked() &&
+            restored.findChild<QSplitter*>("editors")->sizes()[0] <
+                restored.width() * .4,
+        "restore layout ratio and synchronization");
+  restored.findChild<QPlainTextEdit*>("source")->insertPlainText("pending");
+  QTimer::singleShot(0, &restored, [] {
+    auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+    Check(box && box->button(QMessageBox::Discard), "close pending edit");
+    box->button(QMessageBox::Discard)->click();
+  });
+  Check(restored.close(), "close with pending preview");
+  QSettings().remove("workspace");
+  QSettings().setValue("workspace/layout", -99);
+  Window fallback;
+  Check(fallback.findChild<QAction*>("mode0")->isChecked() &&
+            fallback.findChild<QAction*>("syncScroll")->isChecked() &&
+            !fallback.findChild<QAction*>("syncScroll")->isEnabled(),
+        "invalid settings fallback");
+  QSettings().remove("workspace");
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -53,6 +283,7 @@ int main(int argc, char** argv) {
   QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
   QDir fixtures(argv[1]);
   qInfo() << qVersion() << app.platformName();
+  SplitChecks(fixtures, dir.path());
   {
     Window w;
     w.show();
@@ -61,7 +292,7 @@ int main(int argc, char** argv) {
     auto* source = w.findChild<QPlainTextEdit*>("source");
     auto* rows = w.findChild<QTreeWidget*>("diagnosticsList");
     auto run = [&](QString name) {
-      w.findChild<QAction*>(name)->trigger();
+      Run(w, name);
       app.processEvents();
     };
     auto ready = [&](int count) {
@@ -76,18 +307,37 @@ int main(int argc, char** argv) {
     const auto original = source->toPlainText();
     QTest::keyClick(source, Qt::Key_F8);
     Check(ready(4) && rows->isVisible(), "F8 shows diagnostics");
+    w.findChild<QAction*>("mode1")->trigger();
+    run("outline");
+    run("find");
+    Check(w.findChild<QTreeWidget*>("documentTree")->isVisible() &&
+              rows->isVisible() && w.findChild<Surface*>()->readOnly,
+          "outline, find and diagnostics coexist in MC");
+    rows->setCurrentItem(rows->topLevelItem(1));
+    QTest::keyClick(rows, Qt::Key_Return);
+    Check(w.focusWidget() == source &&
+              w.findChild<QAction*>("mode1")->isChecked(),
+          "diagnostic in MC gives focus to source");
+    run("outline");
+    Run(w, "mode0");
     if (qEnvironmentVariableIsSet("MARKPAD_SHOTS"))
       w.grab().save(qEnvironmentVariable("MARKPAD_SHOTS") + "/diagnostics.png");
-    for (auto mode : {"mode1", "mode2"}) {
+    for (auto mode : {"mode0", "mode1", "mode2"}) {
       run(mode);
-      rows->setCurrentItem(rows->topLevelItem(1));
-      rows->setFocus();
-      QTest::keyClick(rows, Qt::Key_Return);
-      app.processEvents();
-      Check(source->isVisible() &&
+      for (int repeat = 0; repeat < 2; ++repeat) {
+        rows->setCurrentItem(rows->topLevelItem(1));
+        rows->setFocus();
+        QTest::keyClick(rows, Qt::Key_Return);
+        app.processEvents();
+        Check(
+            source->isVisible() &&
                 source->textCursor().selectedText() == "[описание][missing]" &&
                 revision == w.Document().revision && !w.Document().Dirty(),
             "jump selects exact source without edit");
+        Check(rows->topLevelItemCount() == 4 &&
+                  w.findChild<QAction*>(mode)->isChecked(),
+              "diagnostic keeps layout");
+      }
     }
     source->insertPlainText("fixed");
     Check(!rows->isEnabled() && ready(3),
@@ -113,7 +363,7 @@ int main(int argc, char** argv) {
     auto* editor = w.findChild<QPlainTextEdit*>("source");
     auto* surface = w.findChild<Surface*>();
     auto run = [&](QString name) {
-      w.findChild<QAction*>(name)->trigger();
+      Run(w, name);
       app.processEvents();
     };
     auto original = editor->toPlainText();
@@ -210,7 +460,7 @@ int main(int argc, char** argv) {
     auto* query = w.findChild<QLineEdit*>("findText");
     auto* replacement = w.findChild<QLineEdit*>("replaceText");
     auto* count = w.findChild<QLabel*>("matchCount");
-    auto action = [&](QString name) { w.findChild<QAction*>(name)->trigger(); };
+    auto action = [&](QString name) { Run(w, name); };
     const QString original = "Кот 🐈 кот [кот](кот.md)";
     source->insertPlainText(original);
     source->moveCursor(QTextCursor::Start);
@@ -434,7 +684,7 @@ int main(int argc, char** argv) {
     auto run = [&](QString id) {
       auto* action = window.findChild<QAction*>(id);
       Check(action && action->isEnabled(), qPrintable(id));
-      action->trigger();
+      Run(window, id);
       app.processEvents();
     };
     for (auto mode : {"mode1", "mode2"}) {
@@ -494,7 +744,7 @@ int main(int argc, char** argv) {
       c.setPosition(position);
       source->setTextCursor(c);
     };
-    auto run = [&](QString id) { w.findChild<QAction*>(id)->trigger(); };
+    auto run = [&](QString id) { Run(w, id); };
     auto* bold = w.findChild<QAction*>("bold");
     auto* toolbar = w.findChild<QToolBar*>();
     auto* button = toolbar->widgetForAction(bold);
@@ -640,7 +890,7 @@ int main(int argc, char** argv) {
     auto cursor = source->textCursor();
     cursor.setPosition(text.indexOf("\nnext"));
     source->setTextCursor(cursor);
-    w.findChild<QAction*>(mode)->trigger();
+    Run(w, mode);
     bool warned = false;
     QTimer::singleShot(0, &w, [&] {
       if (auto* box = qobject_cast<QMessageBox*>(app.activeModalWidget())) {
@@ -651,15 +901,15 @@ int main(int argc, char** argv) {
     QInputMethodEvent input;
     input.setCommitString("`");
     QApplication::sendEvent(surface, &input);
-    w.findChild<QAction*>("mode0")->trigger();
+    Run(w, "mode0");
     Check(warned && source->toPlainText() == text &&
               !w.findChild<QAction*>("undo")->isEnabled(),
           "R-08 blocked closing delimiter creates no edit");
-    w.findChild<QAction*>(mode)->trigger();
+    Run(w, mode);
     QInputMethodEvent allowed;
     allowed.setCommitString("\n    ```");
     QApplication::sendEvent(surface, &allowed);
-    w.findChild<QAction*>("mode0")->trigger();
+    Run(w, "mode0");
     QString expected = text;
     expected.insert(text.indexOf("\nnext"), "\n    ```");
     Check(source->toPlainText() == expected,
@@ -672,7 +922,7 @@ int main(int argc, char** argv) {
     cursor = source->textCursor();
     cursor.setPosition(nested.indexOf('\n') + 1);
     source->setTextCursor(cursor);
-    w.findChild<QAction*>(mode)->trigger();
+    Run(w, mode);
     warned = false;
     QTimer::singleShot(0, &w, [&] {
       if (auto* box = qobject_cast<QMessageBox*>(app.activeModalWidget())) {
@@ -683,7 +933,7 @@ int main(int argc, char** argv) {
     QInputMethodEvent close;
     close.setCommitString("    ~~~\n");
     QApplication::sendEvent(surface, &close);
-    w.findChild<QAction*>("mode0")->trigger();
+    Run(w, "mode0");
     Check(warned && source->toPlainText() == nested &&
               !w.findChild<QAction*>("undo")->isEnabled(),
           "R-17 preserve list code on unsafe insertion");
@@ -699,7 +949,7 @@ int main(int argc, char** argv) {
     auto* source = w.findChild<QPlainTextEdit*>("source");
     auto* surface = w.findChild<Surface*>();
     auto run = [&](QString id) {
-      w.findChild<QAction*>(id)->trigger();
+      Run(w, id);
       app.processEvents();
     };
     for (auto mode : {"mode1", "mode2"}) {
@@ -810,7 +1060,7 @@ int main(int argc, char** argv) {
     Window w;
     w.show();
     w.Start(path);
-    w.findChild<QAction*>("mode2")->trigger();
+    Run(w, "mode2");
     auto* view = w.findChild<Surface*>();
     view->Select({0, 5});
     view->moved();
@@ -850,7 +1100,7 @@ int main(int argc, char** argv) {
     auto* source = w.findChild<QPlainTextEdit*>("source");
     auto* surface = w.findChild<Surface*>();
     auto run = [&](QString id) {
-      w.findChild<QAction*>(id)->trigger();
+      Run(w, id);
       app.processEvents();
     };
     run(mode);
@@ -991,7 +1241,7 @@ int main(int argc, char** argv) {
     auto* surface = w.findChild<Surface*>();
     auto* tree = w.findChild<QTreeWidget*>("documentTree");
     auto run = [&](QString id) {
-      w.findChild<QAction*>(id)->trigger();
+      Run(w, id);
       app.processEvents();
     };
     Check(tree && !tree->isVisible(), "V11 optional document tree");
@@ -1162,7 +1412,7 @@ int main(int argc, char** argv) {
     w.show();
     w.Start(path);
     Check(QTest::qWaitForWindowExposed(&w), "exposed");
-    w.findChild<QAction*>("mode2")->trigger();
+    Run(w, "mode2");
     auto* v = w.findChild<Surface*>();
     app.processEvents();
     bool passed = true;

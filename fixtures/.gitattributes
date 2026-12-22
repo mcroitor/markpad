@@ -1,1 +1,3 @@
 1.0.5/*.md -text
+mermaid/*.md -text
+roundtrip.md -text

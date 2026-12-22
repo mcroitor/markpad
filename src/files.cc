@@ -1,4 +1,5 @@
 #include <QAbstractTextDocumentLayout>
+#include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDir>
@@ -111,6 +112,12 @@ void Window::closeEvent(QCloseEvent* e) {
     return;
   }
   session.DiscardBackup();
+  refresh.stop();
+  deadline.stop();
+  resize_timer.stop();
+  store.setValue("workspace/layout", int(layoutState));
+  store.setValue("workspace/ratio", ratio);
+  store.setValue("workspace/sync", actions["syncScroll"]->isChecked());
   Remember();
   e->accept();
 }
@@ -225,6 +232,12 @@ bool PaintPages(QPagedPaintDevice& device, QTextDocument& doc,
   return painter.end();
 }
 
+Input Window::OutputSnapshot(bool html) const {
+  auto input = Snapshot();
+  input.paper = true;
+  input.export_html = html;
+  return input;
+}
 void Window::Output(QString type) {
   const bool printing = type == "print", html = type == "html";
   QString destination;
@@ -265,9 +278,7 @@ void Window::Output(QString type) {
       return;
     }
   }
-  auto input = Snapshot();
-  input.paper = true;
-  input.export_html = html;
+  auto input = OutputSnapshot(html);
   QProgressDialog progress(tr("Preparing output…"), tr("Cancel"), 0, 0, this);
   progress.setWindowModality(Qt::WindowModal);
   progress.setMinimumDuration(0);

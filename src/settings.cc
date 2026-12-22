@@ -16,7 +16,6 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSpinBox>
-#include <QStackedWidget>
 #include <QStyleHints>
 #include <QTabWidget>
 #include <QTextEdit>
@@ -266,8 +265,9 @@ void Window::Settings() {
     for (auto [id, style] : config.styles.asKeyValueRange())
       styles->addItem(style.name, id);
     styles->setCurrentIndex(styles->findData(config.id));
-    const auto lexerError = mode ? visual->model.listingError
-                                 : code->property("listingError").toString();
+    const auto lexerError = VisualEditable(layoutState)
+                                ? visual->model.listingError
+                                : code->property("listingError").toString();
     if (config.error.isEmpty() && !lexerError.isEmpty()) {
       const auto name = session.path.isEmpty()
                             ? tr("Untitled")
@@ -484,5 +484,5 @@ void Window::Settings() {
     Apply();
     Show();
   }
-  stack->currentWidget()->setFocus();
+  FocusEditor();
 }

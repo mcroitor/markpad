@@ -3,18 +3,36 @@
 Open a Markdown file with **Ctrl+O**. **File → Recent…** lists the last five
 files you opened or saved, most recent first.
 
-Switch views while editing the same document:
+Use the toolbar or **View → Switch Mode** to toggle panes:
 
 - **Alt+1** — edit Markdown source. Press **F9** to navigate headings, tables, images and links.
-- **Alt+2** — edit formatted text in a continuous view.
-- **Alt+3** — check page breaks and margins before printing.
+- **Alt+2** — continuous layout.
+- **Alt+3** — page layout with print margins and page breaks.
+
+From Markdown, press **Alt+3** to see pages on the right. Press **Alt+2**
+to change that preview to continuous layout. Drag the divider to resize
+the panes. In a pair, edit on the left. The right pane is read only:
+you can scroll, select, copy and zoom there. Both panes share one history.
+
+Press the active layout shortcut again to keep only Markdown. Press
+**Alt+1** instead to hide Markdown and edit the formatted document.
+Press **Alt+1** again to bring the source back. The last pane stays open.
+
+**View → Synchronized scrolling** links the two panes by default.
+Uncheck it to keep different passages in view while editing. Rechecking
+aligns the preview with the source. Markpad remembers the layout, divider
+position and scrolling preference when you close the window.
+
+Fenced blocks tagged `mermaid` display and export as source code in
+Markpad 1.0.6. Diagram rendering is unavailable in this version.
 
 ## Markdown diagnostics
 
 Press **F8** or choose **View → Diagnostics** in any view. The panel checks
 the current text, including unsaved edits. Each row shows a source fragment,
 its line and column (starting at 1), and a description. Click a row or
-select it and press **Enter** to switch to Markdown and select the fragment.
+select it and press **Enter** to select the fragment in Markdown. If only
+the formatted document was visible, Markdown opens beside it.
 
 - **Warning:** a code block has no closing fence, an explicit reference
   such as `[text][label]` or `[text][]` lacks a definition, or a table row
@@ -29,7 +47,8 @@ to close the panel and stop automatic checks.
 ## Find and replace
 
 Press **Ctrl+F** to find text or **Ctrl+H** to replace it. From a formatted
-view, confirm the switch to Markdown. Search includes unsaved edits and markup:
+editor, confirm opening Markdown alongside it. In a pair, search and replace
+work directly on the left. Search includes unsaved edits and markup:
 `[cat](cat.md)` contains two matches for `cat`. Select **Match case** to
 distinguish `cat` from `Cat`. Queries and replacements are literal, single lines.
 

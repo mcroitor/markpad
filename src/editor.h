@@ -9,7 +9,25 @@
 
 #include "markdown.h"
 
-class QStackedWidget;
+class QSplitter;
+enum class Layout { M, C, P, MC, MP };
+enum class ViewAction { Markdown, Continuous, Paged };
+constexpr bool SourceVisible(Layout l) {
+  return l != Layout::C && l != Layout::P;
+}
+constexpr bool VisualVisible(Layout l) { return l != Layout::M; }
+constexpr bool VisualEditable(Layout l) { return !SourceVisible(l); }
+constexpr bool IsPaged(Layout l) { return l == Layout::P || l == Layout::MP; }
+constexpr bool Paired(Layout l) { return SourceVisible(l) && VisualVisible(l); }
+constexpr Layout EnsureMarkdown(Layout l) {
+  return SourceVisible(l) ? l : IsPaged(l) ? Layout::MP : Layout::MC;
+}
+constexpr Layout Toggle(Layout l, ViewAction action) {
+  using enum Layout;
+  constexpr Layout transitions[][3] = {
+      {M, MC, MP}, {MC, C, P}, {MP, C, P}, {C, M, MP}, {P, MC, M}};
+  return transitions[int(l)][int(action)];
+}
 class QLabel;
 class QPrinter;
 class QPagedPaintDevice;
@@ -41,7 +59,9 @@ class Surface : public QAbstractScrollArea {
   Rendered model;
   QTextCursor cursor;
   double zoom = 1;
-  bool paged = false;
+  bool paged = false, readOnly = false, resizing = false;
+  int TopSource() const;
+  void ScrollToSource(int position);
   Preferences prefs;
   std::function<void()> moved, reflow;
   std::function<void(QString)> insert;
@@ -79,8 +99,10 @@ class Window : public QMainWindow {
   Q_OBJECT
  public:
   Window();
+  ~Window() override;
   void Start(QString path);
   const Session& Document() const { return session; }
+  Input OutputSnapshot(bool html = false) const;
 
  signals:
   void documentRevisionChanged();
@@ -100,7 +122,8 @@ class Window : public QMainWindow {
   void RefreshOutline();
   void SetupDiagnostics(QMenu* view);
   Surface* visual;
-  QStackedWidget* stack;
+  QSplitter* panes;
+  QLabel* previewLabel;
   QToolBar* tools;
   QLabel *stats, *status;
   QSettings store;
@@ -109,7 +132,18 @@ class Window : public QMainWindow {
   void Flush();
   quint64 counted = ~quint64(0);
   QString totals;
-  int mode = 0, zoom = 100;
+  Layout layoutState = Layout::M;
+  int zoom = 100, ratio = 500;
+  bool scrolling = false, layoutReady = false;
+  bool previewLeading = false;
+  QTimer refresh, deadline;
+  quint64 displayed = ~quint64(0);
+  QString displayedText;
+  QList<QAction*> mutations;
+  void Scroll(bool fromSource);
+  void RefreshVisual();
+  void UpdateCommands();
+  void FocusEditor();
   bool syncing = false;
   QSet<QString> allowed;
   QMap<QString, QAction*> actions;
@@ -137,7 +171,7 @@ class Window : public QMainWindow {
   void Update();
   void Show(bool source_changed = true);
   void Select();
-  void Mode(int n);
+  void SetLayout(Layout next);
   void Zoom(int n);
   void Edit(Selection r, QString replacement, Selection next = {-1, -1});
   void Insert(QString text, bool external = false);
