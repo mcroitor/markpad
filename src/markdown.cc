@@ -359,7 +359,7 @@ class ParsedSource {
     }
     if (highlight && config.enabled && !f.literal.isEmpty()) {
       try {
-        f.tokens = listing::Lex(f.lexer, f.literal);
+        f.tokens = listing::Lex(config, f.lexer, f.literal);
       } catch (const std::exception& e) {
         f.error = QString::fromUtf8(e.what());
       }

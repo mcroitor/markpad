@@ -4,6 +4,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QMap>
+#include <QSet>
 #include <array>
 
 #include "session.h"
@@ -29,12 +30,27 @@ struct Theme {
   QString name;
   Palette light, dark, paper;
 };
+struct Region {
+  QString start, end;
+  Role role;
+  enum Escape { None, Backslash, Double } escape = None;
+  bool multiline = false;
+};
+struct Grammar {
+  QString lexer;
+  QHash<QString, Role> words;
+  QList<Region> regions;
+  bool caseSensitive = true;
+  enum Numbers { Standard, Signed, Json, Off } numbers = Standard;
+};
 struct Config {
   Config();
   bool enabled = true, mono = false;
   QString id = "classic";
   QMap<QString, Theme> styles;
   QHash<QString, QString> aliases;
+  QHash<QString, Grammar> grammars;
+  quint64 revision = 0;
   QString error;
   void Reload();
   static QString Folder();
@@ -49,7 +65,8 @@ struct Token {
   Role role;
   bool operator==(const Token&) const = default;
 };
-QList<Token> Lex(const QString& lexer, const QString& text);
+QList<Token> Lex(const Config& config, const QString& lexer,
+                 const QString& text);
 struct Line {
   int literal, source, length;
 };

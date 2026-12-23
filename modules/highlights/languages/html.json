@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "id": "html",
+  "lexer": "xml",
+  "aliases": ["html", "htm"],
+  "caseSensitive": false,
+  "numbers": "off",
+  "blockComments": [{"start": "<!--", "end": "-->"}],
+  "strings": [
+    {"start": "\"", "end": "\"", "escape": "none", "multiline": true},
+    {"start": "'", "end": "'", "escape": "none", "multiline": true}
+  ]
+}

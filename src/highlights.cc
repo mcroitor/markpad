@@ -8,21 +8,108 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
+#include <algorithm>
+#include <atomic>
 
 namespace listing {
 namespace {
 using Profiles = QMap<QString, QJsonObject>;
-const QStringList grammars{"cpp",  "python", "php", "javascript",
-                           "json", "sql",    "bash"};
+const QStringList legacy{"cpp",  "python", "php", "javascript",
+                         "json", "sql",    "bash"};
+
+QString Compile(const QJsonObject& o, Grammar& g) {
+  static const QSet<QString> fields{
+      "version",       "id",      "aliases",       "lexer",
+      "keywords",      "types",   "literals",      "lineComments",
+      "blockComments", "strings", "caseSensitive", "numbers"};
+  for (auto key : o.keys())
+    if (!fields.contains(key)) return "unexpected field: " + key;
+  g.lexer = o["lexer"].toString();
+  if (!QStringList{"generic", "cpp", "bash", "javascript", "php", "yaml", "xml"}
+           .contains(g.lexer))
+    return "unknown lexer";
+  if (o.contains("caseSensitive") && !o["caseSensitive"].isBool())
+    return "expected boolean caseSensitive";
+  g.caseSensitive = o["caseSensitive"].toBool(true);
+  if (o.contains("numbers")) {
+    auto mode = o["numbers"].toString();
+    if (mode == "signed")
+      g.numbers = Grammar::Signed;
+    else if (mode == "json")
+      g.numbers = Grammar::Json;
+    else if (mode == "off")
+      g.numbers = Grammar::Off;
+    else if (mode != "standard")
+      return "invalid numbers";
+  }
+  static const QRegularExpression word(R"(\A[\p{L}_][\p{L}\p{N}_]*\z)");
+  QSet<QString> starts;
+  auto delimiter = [](const QString& s) {
+    return !s.isEmpty() && s.size() <= 16 &&
+           std::all_of(s.begin(), s.end(), [](QChar c) {
+             return c.unicode() >= 33 && c.unicode() <= 126;
+           });
+  };
+  for (QString key : {"keywords", "types", "literals", "lineComments",
+                      "blockComments", "strings"}) {
+    if (!o.contains(key)) continue;
+    if (!o[key].isArray()) return "expected array: " + key;
+    auto values = o[key].toArray();
+    if (key == "keywords" || key == "types" || key == "literals") {
+      for (auto v : values) {
+        auto name = v.toString();
+        if (!word.match(name).hasMatch()) return "invalid word in " + key;
+        if (!g.caseSensitive) name = name.toCaseFolded();
+        if (g.words.contains(name)) return "duplicate word: " + name;
+        g.words.insert(name, key == "types" ? Type : Keyword);
+      }
+      continue;
+    }
+    if (values.size() > 16) return "too many entries: " + key;
+    for (auto v : values) {
+      auto obj = v.toObject();
+      Region region{v.toString(), {}, Comment};
+      if (key != "lineComments") {
+        region.start = obj.take("start").toString();
+        region.end = obj.take("end").toString();
+        if (!delimiter(region.end)) return "invalid end in " + key;
+        if (key == "strings") {
+          region.role = String;
+          if (obj.contains("multiline") && !obj["multiline"].isBool())
+            return "expected boolean multiline";
+          region.multiline = obj.take("multiline").toBool();
+          auto escape = obj.contains("escape") ? obj.take("escape").toString()
+                                               : QString("backslash");
+          if (escape == "backslash")
+            region.escape = Region::Backslash;
+          else if (escape == "double")
+            region.escape = Region::Double;
+          else if (escape != "none")
+            return "invalid string escape";
+        }
+        if (!obj.isEmpty()) return "unexpected field in " + key;
+      }
+      if (!delimiter(region.start) || starts.contains(region.start))
+        return "invalid or duplicate start in " + key;
+      starts.insert(region.start);
+      g.regions.append(region);
+    }
+  }
+  std::sort(g.regions.begin(), g.regions.end(),
+            [](const Region& a, const Region& b) {
+              return a.start.size() > b.start.size();
+            });
+  return {};
+}
 
 QString Check(const QJsonObject& o, bool language) {
   static const QRegularExpression id(R"(\A[a-z][a-z0-9-]{0,47}\z)");
   static const QRegularExpression alias(R"(\A[a-z0-9][a-z0-9+._#-]{0,31}\z)");
   static const QRegularExpression color(R"(\A#[a-fA-F0-9]{6}\z)");
-  if (o["version"].toDouble() != 1) return "expected version 1";
+  const bool rules = language && o["version"].toDouble() == 2;
+  if (!rules && o["version"].toDouble() != 1) return "unsupported version";
   if (!id.match(o["id"].toString()).hasMatch()) return "invalid id";
   if (language) {
-    if (!grammars.contains(o["lexer"].toString())) return "unknown lexer";
     auto values = o["aliases"].toArray();
     if (values.isEmpty() || values.size() > 32) return "expected 1–32 aliases";
     QSet<QString> seen;
@@ -32,6 +119,11 @@ QString Check(const QJsonObject& o, bool language) {
         return "invalid or duplicate alias";
       seen.insert(key);
     }
+    if (rules) {
+      Grammar grammar;
+      return Compile(o, grammar);
+    }
+    if (!legacy.contains(o["lexer"].toString())) return "unknown lexer";
   } else {
     auto size = o["name"].toString().toUcs4().size();
     if (!size || size > 80) return "invalid name";
@@ -86,27 +178,48 @@ Profiles Builtins(bool language) {
   Profiles profiles;
   const QString prefix = language ? ":/modules/highlights/languages/"
                                   : ":/modules/highlights/styles/";
-  for (auto name : language ? grammars : QStringList{"classic"}) {
-    QFile file(prefix + name + ".json");
-    if (file.open(QIODevice::ReadOnly))
-      profiles[name] = QJsonDocument::fromJson(file.readAll()).object();
+  for (auto name : language ? QDir(prefix).entryList({"*.json"}, QDir::Files)
+                            : QStringList{"classic.json"}) {
+    QFile file(prefix + name);
+    if (file.open(QIODevice::ReadOnly)) {
+      auto profile = QJsonDocument::fromJson(file.readAll()).object();
+      profiles[profile["id"].toString()] = profile;
+    }
   }
   return profiles;
 }
 
 void Resolve(Config& config, const Profiles& languages) {
+  static std::atomic<quint64> revision{0};
+  config.revision = ++revision;
   config.aliases.clear();
-  for (const auto& language : languages)
+  for (const auto& language : languages) {
+    QString id = language["lexer"].toString();
+    if (language["version"].toInt() == 2) {
+      id = language["id"].toString();
+      Grammar grammar;
+      auto error = Compile(language, grammar);
+      if (!error.isEmpty()) {
+        config.error = id + ": " + error;
+        continue;
+      }
+      config.grammars.insert(id, std::move(grammar));
+    }
     for (const auto& alias : language["aliases"].toArray())
-      config.aliases.insert(alias.toString(), language["lexer"].toString());
+      config.aliases.insert(alias.toString(), id);
+  }
 }
 }  // namespace
 
 Config::Config() {
   static const Theme classic = Decode(Builtins(false).value("classic"));
-  static const auto languages = Builtins(true);
   styles.insert("classic", classic);
-  Resolve(*this, languages);
+  // Default configs are also created during rendering. Share compiled tables.
+  static const auto defaults = [this] {
+    Resolve(*this, Builtins(true));
+    return *this;
+  }();
+  *this = defaults;
 }
 QString Config::Folder() {
   auto root = qEnvironmentVariable("MARKPAD_PROFILE");

@@ -358,6 +358,49 @@ void ListingChecks(QDir fixtures) {
   QList<Formula> formulas;
   const auto cases =
       QJsonDocument::fromJson(Read(fixtures.filePath("cases.json"))).array();
+  auto probe = [&](QString label, QString text, QString fragment, Role role) {
+    auto blocks =
+        CodeFences("```" + label + "\n" + text + "\n```\n", config, formulas);
+    const auto& block = blocks.first();
+    bool found = false;
+    for (auto t : block.tokens)
+      if (t.role == role &&
+          block.literal.mid(t.start, t.end - t.start).trimmed() == fragment)
+        found = true;
+    Check(found, label + ": " + fragment);
+  };
+  const QString yaml =
+      "build-job: &job\n  enabled: true # flag\n  url: https://host/#ref\n  "
+      "text: |\n    # literal\n  count: -42";
+  probe("YML", yaml, "build-job", Type);
+  probe("yaml", yaml, "&job", Directive);
+  probe("yaml", yaml, "true", Keyword);
+  probe("yaml", yaml, "# flag", Comment);
+  probe("yaml", yaml, "https://host/#ref", String);
+  probe("yaml", yaml, "|\n    # literal", String);
+  probe("yml", yaml, "-42", Number);
+  const QString xml =
+      "<?xml version=\"1.0\"?>\n<ns:item data-id='42'>It's &amp; "
+      "<![CDATA[<x>]]><!-- ok --></ns:item>";
+  probe("xml", xml, "ns:item", Keyword);
+  probe("xml", xml, "data-id", Type);
+  probe("xml", xml, "'42'", String);
+  probe("xml", xml, "&amp;", Directive);
+  probe("xml", xml, "<![CDATA[<x>]]>", String);
+  probe("xml", xml, "<!-- ok -->", Comment);
+  const QString html =
+      "<!DOCTYPE html>\n<!-- form --><INPUT type=\"text\" disabled>"
+      "<p class='note'>A &amp; B</p>";
+  probe("HTML", html, "INPUT", Keyword);
+  probe("htm", html, "disabled", Type);
+  probe("html", html, "\"text\"", String);
+  probe("html", html, "'note'", String);
+  probe("html", html, "<!-- form -->", Comment);
+  probe("html", html, "<!DOCTYPE html>", Directive);
+  probe("html", html, "&amp;", Directive);
+  probe("JSON", R"({"x":-1.2e+5})", "-1.2e+5", Number);
+  probe("json", "[true,false,null]", "null", Keyword);
+  probe("json", "[01]", "01", Plain);
   Check(cases.size() == 18, "all listing fixtures");
   for (const auto& value : cases) {
     const auto item = value.toObject();
@@ -473,7 +516,7 @@ void ListingChecks(QDir fixtures) {
   fresh.Reload();
   Check(!fresh.aliases.contains("example"),
         "reject both conflicting profiles on startup");
-  write("/languages/b.json", lang.replace(":1", ":2"));
+  write("/languages/b.json", lang.replace(":1", ":3"));
   fresh.Reload();
   Check(fresh.error.contains("version") && fresh.aliases.contains("example"),
         "unknown version");
@@ -483,6 +526,40 @@ void ListingChecks(QDir fixtures) {
   write("/languages/b.json", QByteArray(1, char(0xff)));
   fresh.Reload();
   Check(fresh.error.contains("UTF-8"), "reject invalid encoding");
+  QByteArray pascal = R"json({
+    "version":2,"id":"pascal","lexer":"generic","aliases":["pas"],
+    "caseSensitive":false,"keywords":["begin"],"types":["Integer"],
+    "literals":["nil"],"lineComments":["//"],
+    "blockComments":[{"start":"(*","end":"*)"}],
+    "strings":[{"start":"'","end":"'","escape":"double"}]
+  })json";
+  write("/languages/b.json", pascal);
+  config.Reload();
+  const QString sample =
+      "```PAS\nBEGIN integer nil 'it''s // ok' (* x\ny *) // end\n```\n";
+  auto tokens = [&](const Config& c) {
+    return CodeFences(sample, c, formulas).first().tokens;
+  };
+  auto initial = tokens(config);
+  Check(config.error.isEmpty() && initial.size() == 11 &&
+            initial[0].role == Keyword && initial[2].role == Type &&
+            initial[4].role == Keyword && initial[6].role == String &&
+            initial[8].role == Comment && initial[10].role == Comment,
+        "user grammar");
+  auto old = config;
+  write("/languages/b.json", pascal.replace("begin", "repeat"));
+  config.Reload();
+  Check(tokens(config).first().role == Identifier && tokens(old) == initial,
+        "reload invalidates tokens and preserves worker snapshot");
+  write("/languages/b.json", pascal.replace("*)", ""));
+  config.Reload();
+  Check(
+      config.error.contains("end") && tokens(config).first().role == Identifier,
+      "invalid delimiter retains last good grammar");
+  QFile::remove(Config::Folder() + "/languages/b.json");
+  config.Reload();
+  Check(config.error.isEmpty() && tokens(config).first().role == Plain,
+        "removed grammar falls back to plain text");
 }
 void DiagnosticChecks(QDir dir) {
   auto read = [&](QString file) {

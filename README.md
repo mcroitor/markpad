@@ -46,7 +46,8 @@ page of its own. When you finish, the source is still a single `.md` file.
 ### Rich Content
 
 - Write inline and display formulas, draw Mermaid diagrams and add images or tables.
-- Highlight code with built-in or custom styles. Use GitHub Alerts for tips, warnings and other callouts.
+- **New in 1.0.10:** [Add a highlighting language](docs/quick-start.md#add-a-programming-language) by editing a JSON file and reloading it. Choose from ten built-in languages, including YAML, XML and HTML.
+- Use GitHub Alerts for tips, warnings and other callouts.
 
 ### Document Layout
 
@@ -56,7 +57,7 @@ page of its own. When you finish, the source is still a single `.md` file.
 ### Export and Printing
 
 - Export to PDF or HTML, or print through the system print dialog. Choose color or monochrome code highlighting for PDF and print.
-- **New in 1.0.9:** [Import and export Word documents](docs/quick-start.md#word-documents) locally. Review conversion losses before importing. Export editable headings, paragraphs, lists and tables.
+- [Import and export Word documents](docs/quick-start.md#word-documents) locally. Review conversion losses before importing. Export editable headings, paragraphs, lists and tables.
 
 ## Screenshots
 

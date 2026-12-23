@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Markpad VERSION 1.0.9 LANGUAGES CXX)
+project(Markpad VERSION 1.0.10 LANGUAGES CXX)
 option(MARKPAD_STATIC "Use static Qt and dynamic TeXRender with MSYS2 MinGW" OFF)
 if(MARKPAD_STATIC)
   if(NOT MINGW)

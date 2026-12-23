@@ -931,6 +931,12 @@ int main(int argc, char** argv) {
       run("mode0");
       select(original.indexOf("return"), 6);
     }
+    const auto languages = listing::Config::Folder() + "/languages";
+    const auto overridePath = languages + "/cpp.json";
+    auto rules = Read(":/modules/highlights/languages/cpp.json");
+    rules.replace("\"return\"", "\"other\"").replace("\"bool\"", "\"return\"");
+    Check(QDir().mkpath(languages) && AtomicWrite(overridePath, rules).isEmpty(),
+          "override C++ rules without changing aliases");
     for (bool accept : {false, true}) {
       const auto revision = w.Document().revision;
       QTimer::singleShot(0, &w, [&] {
@@ -946,6 +952,10 @@ int main(int argc, char** argv) {
       run("settings");
       Preferences restored;
       restored.Load();
+      Check(keyword(editor->document()) ==
+                (accept ? restored.style.highlights.Colors(false, dark)[listing::Type]
+                        : ink),
+            "grammar reload respects OK and Cancel");
       Check(restored.style.highlights.id == (accept ? "ink" : "classic") &&
                 restored.style.highlights.mono == accept &&
                 editor->toPlainText() == original &&
@@ -954,6 +964,7 @@ int main(int argc, char** argv) {
                 revision == w.Document().revision && !w.Document().Dirty(),
             "highlight settings preserve selection and history");
     }
+    Check(QFile::remove(overridePath), "remove grammar override");
     QSettings().clear();
   }
   {

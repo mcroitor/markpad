@@ -1,8 +1,22 @@
 {
-  "version": 1,
+  "version": 2,
   "id": "json",
-  "lexer": "json",
+  "lexer": "generic",
   "aliases": [
     "json"
+  ],
+  "keywords": [],
+  "literals": [
+    "true",
+    "false",
+    "null"
+  ],
+  "numbers": "json",
+  "lineComments": [],
+  "strings": [
+    {
+      "start": "\"",
+      "end": "\""
+    }
   ]
 }

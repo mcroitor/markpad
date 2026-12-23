@@ -195,7 +195,9 @@ return n;
 ```
 
 Supported labels: `cpp`, `c++`, `cxx`, `cc`; `python`, `py`; `bash`, `sh`,
-`shell`; `php`; `sql`; `json`; `javascript`, `js`. Case is ignored. Unknown
+`shell`; `php`; `sql`; `json`; `javascript`, `js`; `yaml`, `yml`; `xml`;
+`html`, `htm`.
+Case is ignored. Unknown
 labels give plain text. Inline and indented code keep their usual formatting.
 The editor uses the palette for the background behind the code. PDF and
 printing use the style's **print** colors on white or black text in
@@ -218,7 +220,65 @@ configuration folder (normally `%LOCALAPPDATA%\Markpad\Markpad` on Windows,
 
 3. Choose **Reload**, select Course and press OK. Use `coursecpp` as the
    language label. A profile with the same ID replaces the entire installed
-   profile. Use unique aliases and UTF-8 JSON up to 64 KiB per file.
+profile. Use unique aliases and UTF-8 JSON up to 64 KiB per file.
+
+### Add a programming language
+
+In **Edit → Settings → Code highlighting**, choose **Open languages folder**.
+Save the following as `pascal.json` there, click **Reload**, then **OK**.
+Use `pascal` or `pas` as the language on a fenced code block. Reload after
+changing the file to highlight existing blocks with the new rules.
+
+```json
+{
+  "version": 2,
+  "id": "pascal",
+  "lexer": "generic",
+  "aliases": ["pascal", "pas"],
+  "caseSensitive": false,
+  "keywords": ["begin", "end", "if", "then", "else", "var"],
+  "types": ["integer", "real", "string"],
+  "literals": ["true", "false", "nil"],
+  "numbers": "standard",
+  "lineComments": ["//"],
+  "blockComments": [{"start": "(*", "end": "*)"}, {"start": "{", "end": "}"}],
+  "strings": [{"start": "'", "end": "'", "escape": "double"}]
+}
+```
+
+```pascal
+var answer: Integer;
+begin
+  answer := 42; (* a block comment *)
+  writeln('It''s ', answer);
+end.
+```
+
+Version 2 requires `id`, `lexer` and `aliases`. Omitted lists are empty.
+Words are case-sensitive by default. Use letters, digits and underscores,
+starting with a letter or underscore. Each word can appear in only one
+list. Named literals use the keyword color. `numbers` accepts `standard`
+(default), `signed` (include a leading minus), `json` (decimal numbers with
+an optional exponent, no leading zeros) or `off`.
+
+Each comment or string list accepts up to 16 entries. Delimiters are
+literal sequences of 1–16 printable ASCII characters without spaces.
+Opening delimiters must be unique; the longest match wins. Block comments
+end at the first closing delimiter. Strings support `escape` values
+`backslash` (default), `double` (repeat the closing delimiter) or `none`.
+Set `multiline` to `true` for strings spanning lines.
+
+Use `generic` for a new language. The `cpp`, `php`, `bash` and `javascript`
+scanners add special handling such as C++ raw strings or shell variables.
+The `yaml` scanner distinguishes mapping keys, anchors, aliases and block
+scalars. The `xml` scanner distinguishes element names, attributes, entity
+references and processing instructions. These rules highlight code without
+validating the document or resolving external references.
+HTML uses the XML scanner for basic markup highlighting. Quote attribute
+values for string highlighting. Inline JavaScript and CSS have no separate
+highlighting inside HTML blocks.
+To modify an existing language, copy its installed JSON into your languages
+folder and keep its ID. Version 1 alias files still work.
 
 If Reload reports a file error, the last valid version remains available.
 Correct or remove the file and reload. If the selected style disappears,

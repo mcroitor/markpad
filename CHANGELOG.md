@@ -1,6 +1,12 @@
 # Markpad changelog
 
-## 1.0.9 (unreleased)
+## 1.0.10 (unreleased)
+
+- Add or customize code highlighting languages with JSON files and reload them without restarting Markpad.
+- Highlight YAML (`yaml`, `yml`) and XML listings and recognize JSON number syntax.
+- Highlight HTML markup in `html` and `htm` code blocks using the XML scanner.
+
+## 1.0.9
 
 - Import DOCX into a new Markdown document after reviewing a conversion report.
 - Save imported images alongside Markdown in a `.assets` folder.
