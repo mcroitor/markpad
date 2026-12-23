@@ -1,5 +1,33 @@
 # Quick start
 
+## From Markdown to a printed page
+
+Open a Markdown file with **Ctrl+O**. From the source view, press **Alt+3**
+to see a page preview. Press **Alt+1** to edit directly on the page.
+Choose **Edit → Settings → Page** to check paper and margins, then
+**File → Export → PDF** to save a copy for printing.
+
+## Word documents
+
+Choose **File → Import Word Document (.docx)…** to review the conversion.
+Copy the report or cancel to keep editing your current document. You can
+reopen the last report from **File**. Accepting creates an unsaved Markdown
+document. **Ctrl+S** saves `name.md` and puts embedded pictures in
+`name.assets/`. Keep that folder with the Markdown file.
+
+Use a regular Transitional DOCX. Resolve tracked changes in Word first:
+marked revisions, fields and Word equations are skipped. Tables with merged
+cells, nested tables or multiple paragraphs per cell are skipped in full.
+The first row of a simple table becomes the Markdown header.
+
+**File → Export → Word Document (.docx)…** exports the current edits, including
+unsaved ones. Word headings, text, lists and tables remain editable.
+Alerts become titled quotes. Formulas and Mermaid diagrams become pictures
+when rendering succeeds; otherwise the source is preserved. Keep the Markdown
+original for further editing.
+
+## Editing Markdown
+
 Open a Markdown file with **Ctrl+O**. **File → Recent…** lists the last five
 files you opened or saved, most recent first.
 
@@ -63,7 +91,7 @@ Press **Ctrl+Alt+L** in any layout to format the whole document. In
 **Settings → Markdown**, choose heading spacing, blank lines around
 headings, removal of excess blank lines or padding in simple tables.
 An unclosed fence prevents formatting. Code inside fences stays unchanged.
-**Format on save** is optional. After saving, Undo restores the previous
+**Format on save** is off by default. After saving, Undo restores the previous
 text in the editor; save again to update the file.
 
 Try this in Markdown and press **Alt+3**:
@@ -120,6 +148,10 @@ Open **Edit → Settings → WYSIWYG** to choose the body and heading fonts.
 **Code block** sets the font and size for blocks delimited by triple backticks.
 **Formula size** applies to both inline and display formulas. The Markdown source
 font is under **Editor → Source font**.
+
+**Code block padding** adds space around listings in both visual views,
+PDF and print (default 8 pt, range 0–48 pt). The optional border, its color
+and the gray background apply only on screen. The fill inverts in dark themes.
 
 Use **View → Zoom** to change magnification without changing the printed size.
 **Reset Zoom** returns to 100%.

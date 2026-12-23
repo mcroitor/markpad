@@ -11,7 +11,10 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStringDecoder>
+#include <QUrl>
 #include <QUuid>
+
+#include "markdown.h"
 
 namespace {
 QString Read(const QString& path, QByteArray& out) {
@@ -56,6 +59,22 @@ QString AtomicWrite(const QString& path, const QByteArray& bytes) {
   if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
       !file.commit())
     return file.errorString();
+  return {};
+}
+QString WriteWordCopy(const QString& path, const QByteArray& bytes,
+                      const std::function<bool(int)>& proceed) {
+  if (bytes.isEmpty()) return "Empty DOCX";
+  QSaveFile target(path);
+  target.setDirectWriteFallback(false);
+  if (!target.open(QIODevice::WriteOnly)) return target.errorString();
+  for (qsizetype at = 0; at < bytes.size();) {
+    auto size = qMin<qsizetype>(1024 * 1024, bytes.size() - at);
+    if (target.write(bytes.constData() + at, size) != size)
+      return target.errorString();
+    at += size;
+    if (!proceed(at * 99 / bytes.size())) return "Cancelled";
+  }
+  if (!target.commit()) return target.errorString();
   return {};
 }
 QList<Selection> FindMatches(const QString& body, const QString& query,
@@ -131,8 +150,108 @@ QString Session::Save(const QString& file, bool with_bom) {
     return QCoreApplication::translate("Document", "Missing file name");
   return Commit(Snapshot(), file, with_bom);
 }
-QString Session::Commit(const PreparedText& prepared, QString file,
+void Session::Import(QString file, QString markdown,
+                     QMap<QString, QByteArray> images) {
+  Session fresh;
+  fresh.importedFrom = QFileInfo(file).absoluteFilePath();
+  fresh.text = Text::Parse(markdown);
+  fresh.assets = std::move(images);
+  fresh.saved = -1;
+  fresh.revision = revision + 1;
+  *this = std::move(fresh);
+}
+namespace {
+// Only files opened with NewOnly belong to the current transaction.
+struct AssetWrite {
+  QString directory;
+  QStringList created;
+  QMap<QString, QByteArray> added;
+  ~AssetWrite() {
+    for (auto& path : created) QFile::remove(path);
+    if (!directory.isEmpty()) QDir().rmdir(directory);
+  }
+  QString prepare(PreparedText& doc, const Session& session, QString file) {
+    auto& body = doc.text.body;
+    if (!body.contains("![")) return {};
+    QFileInfo target(file);
+    QString name = target.completeBaseName() + ".assets";
+    QDir dir(target.dir().filePath(name));
+    auto encoded = QString::fromLatin1(QUrl::toPercentEncoding(name)) + "/";
+    QMap<QString, QString> mapped;
+    int index = 0, shift = 0;
+    for (auto& entry : DocumentOutline(body)) {
+      auto key = entry.destination;
+      if (entry.kind != OutlineEntry::Image) continue;
+      auto data = session.assets.value(key);
+      if (data.isEmpty() && !session.path.isEmpty() &&
+          !SameFile(file, session.path)) {
+        auto old = QFileInfo(session.path);
+        auto relative = QUrl::fromPercentEncoding(key.toUtf8());
+        static const QRegularExpression pattern(R"(^image-\d+\.(png|jpg)$)");
+        if (relative.section('/', 0, 0) != old.completeBaseName() + ".assets" ||
+            relative.count('/') != 1 ||
+            !pattern.match(relative.section('/', 1)).hasMatch())
+          continue;
+        QFileInfo source(old.dir(), relative);
+        if (!source.canonicalFilePath().startsWith(old.canonicalPath() + "/") ||
+            source.size() > 256 * 1024 * 1024 ||
+            !Read(source.filePath(), data).isEmpty())
+          return "Cannot read managed image";
+      }
+      if (data.isEmpty()) continue;
+      int at = entry.end + shift - 1 - key.size();
+      if (at < 2 || body.mid(at - 2, key.size() + 3) != "](" + key + ")")
+        return "Cannot safely update managed image reference";
+      if (!mapped.contains(key)) {
+        if (QFileInfo(dir.path()).isSymLink()) return "Unsafe image directory";
+        if (!dir.exists()) {
+          if (!target.dir().mkdir(name)) return "Cannot create image directory";
+          directory = dir.path();
+        }
+        if (key.startsWith(encoded) && SameFile(file, session.path)) {
+          auto existing = dir.filePath(key.mid(encoded.size()));
+          QByteArray original;
+          if (!Read(existing, original).isEmpty() || original != data)
+            return "Managed image changed outside Markpad";
+          mapped[key] = key;
+        } else {
+          QString leaf;
+          do {
+            leaf = QString("image-%1.").arg(++index, 3, 10, QChar('0')) +
+                   key.section('.', -1);
+          } while (QFileInfo::exists(dir.filePath(leaf)));
+          QFile image(dir.filePath(leaf));
+          if (!image.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+            return image.errorString();
+          created << image.fileName();
+          if (image.write(data) != data.size() || !image.flush())
+            return image.errorString();
+          image.close();
+          QByteArray verify;
+          if (!Read(image.fileName(), verify).isEmpty() || verify != data)
+            return "Cannot verify saved image";
+          mapped[key] = encoded + leaf;
+          added[mapped[key]] = data;
+        }
+      }
+      auto replacement = mapped.value(key);
+      auto adjust = [&](int& pos) {
+        if (pos >= at)
+          pos = pos >= at + key.size() ? pos + replacement.size() - key.size()
+                                       : at;
+      };
+      adjust(doc.pos.a);
+      adjust(doc.pos.b);
+      body.replace(at, key.size(), replacement);
+      shift += replacement.size() - key.size();
+    }
+    return {};
+  }
+};
+}  // namespace
+QString Session::Commit(const PreparedText& snapshot, QString file,
                         bool with_bom) {
+  auto prepared = snapshot;
   if (identity != prepared.session || revision != prepared.revision ||
       bom != prepared.bom || prepared.pos.start() < 0 ||
       prepared.pos.end() > prepared.text.body.size() ||
@@ -144,8 +263,19 @@ QString Session::Commit(const PreparedText& prepared, QString file,
         "Document", "The recovery copy cannot be used as the document.");
   QByteArray data;
   if (!file.isEmpty()) {
+    if (SameFile(file, importedFrom) ||
+        file.endsWith(".docx", Qt::CaseInsensitive))
+      return "Save Markdown as .md";
+    AssetWrite transaction;
+    if (!assets.isEmpty() || (!path.isEmpty() && !SameFile(file, path))) {
+      auto error = transaction.prepare(prepared, *this, file);
+      if (!error.isEmpty()) return error;
+    }
     data = prepared.text.Encode(with_bom);
     if (auto err = AtomicWrite(file, data); !err.isEmpty()) return err;
+    transaction.created.clear();
+    transaction.directory.clear();
+    assets.insert(transaction.added);
   }
   if (text.body != prepared.text.body ||
       text.endings != prepared.text.endings) {
@@ -247,6 +377,11 @@ QString Session::Backup(const QString& directory, bool fallback) {
                    {"id", id},
                    {"revision", qint64(revision)},
                    {"data", QString::fromLatin1(text.Encode(bom).toBase64())}};
+  meta["importedFrom"] = importedFrom;
+  QJsonObject resources;
+  for (auto it = assets.begin(); it != assets.end(); ++it)
+    resources[it.key()] = QString::fromLatin1(it->toBase64());
+  meta["assets"] = resources;
   auto body = QJsonDocument(meta).toJson(QJsonDocument::Compact);
   auto payload = Digest(body) + '\n' + body;
   auto err = AtomicWrite(target, payload);
@@ -273,6 +408,15 @@ QString Session::Restore(const QString& file) {
       !err.isEmpty())
     return err;
   fresh.saved = -1;
+  fresh.importedFrom = meta["importedFrom"].toString();
+  auto resources = meta["assets"].toObject();
+  for (auto it = resources.begin(); it != resources.end(); ++it) {
+    static const QRegularExpression valid(
+        R"(^[^/\\]+\.assets/image-\d+\.(png|jpg)$)");
+    if (!valid.match(it.key()).hasMatch()) return "Invalid recovery asset";
+    fresh.assets[it.key()] =
+        QByteArray::fromBase64(it.value().toString().toLatin1());
+  }
   fresh.path = meta["path"].toString();
   fresh.fingerprint = meta["original"].toString().toLatin1();
   fresh.recovery = file;

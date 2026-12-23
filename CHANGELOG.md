@@ -1,0 +1,38 @@
+# Markpad changelog
+
+## 1.0.9 (unreleased)
+
+- Import DOCX into a new Markdown document after reviewing a conversion report.
+- Save imported images alongside Markdown in a `.assets` folder.
+- Export editable Word text, lists and tables, with rendered formulas and diagrams.
+
+## 1.0.8
+
+- Create GitHub Alerts and carry their titles and icons through preview, HTML, PDF and print.
+
+## 1.0.7
+
+- Format Markdown on demand or on save.
+- Render Mermaid diagrams locally with Merman.
+
+## 1.0.6
+
+- Inspect Markdown diagnostics and jump to the affected source.
+
+## 1.0.5
+
+- Highlight fenced code blocks and customize highlighting styles.
+
+## 1.0.4
+
+- Updated mathematical rendering to TeXRender 1.0.7.
+
+## 1.0.3
+
+- Added recent files and an integrated quick guide.
+
+## 1.0.2
+
+- Added visual styling for code blocks and a Windows installer.
+
+See [GitHub Releases](https://github.com/mcroitor/markpad/releases) for earlier versions and downloads.

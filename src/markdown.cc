@@ -199,6 +199,7 @@ QImage StaticSvg(const QString& path) {
 }
 
 QImage Resource(const Input& in, QString path) {
+  if (in.assets.contains(path)) return QImage::fromData(in.assets.value(path));
   if (path.startsWith("//") || path.startsWith("\\\\") ||
       (QDir::isRelativePath(path) && !QUrl(path).scheme().isEmpty()))
     return {};
@@ -1824,7 +1825,7 @@ MathResult Math(const QString& body, bool display, FormulaFont font) {
   return result;
 }
 Rendered Render(const Input& input) { return Builder(input).Run(); }
-Rendered RenderOutput(Input input, Cancellation cancel) {
+static void OutputDiagrams(Input& input, Cancellation cancel) {
   if (input.mermaid) {
     listing::Config plain;
     plain.enabled = false;
@@ -1834,6 +1835,154 @@ Rendered RenderOutput(Input input, Cancellation cancel) {
       if (listing::EligibleForDiagram(fence)) sources.append(fence.literal);
     input.diagrams = BuildDiagrams(sources, true, cancel);
   }
+}
+docx::Result ImportWord(QString file, Cancellation cancel) {
+  auto result = docx::Import(file, cancel);
+  if (!result.error.isEmpty() || result.markdown.isEmpty()) return result;
+  // Check the active constructs with the exact grammar used for preview.
+  std::lock_guard guard(parser_mutex);
+  ParsedSource source(result.markdown);
+  QList<Formula> formulas;
+  auto root = source.Parse(formulas);
+  bool valid = formulas.empty();
+  int images = 0, breaks = 0, links = 0, headings = 0, tables = 0;
+  std::unique_ptr<cmark_iter, decltype(&cmark_iter_free)> it(
+      cmark_iter_new(root.get()), cmark_iter_free);
+  while (valid) {
+    auto event = cmark_iter_next(it.get());
+    if (event == CMARK_EVENT_DONE) break;
+    if (event != CMARK_EVENT_ENTER) continue;
+    auto* n = cmark_iter_get_node(it.get());
+    auto kind = Kind(n);
+    if (kind == "heading") ++headings;
+    if (kind == "table") ++tables;
+    if (kind == "image") {
+      ++images;
+      valid = result.images.contains(QString::fromUtf8(cmark_node_get_url(n)));
+    } else if (kind == "link") {
+      valid = links < result.links.size() &&
+              result.links[links] == QString::fromUtf8(cmark_node_get_url(n));
+      ++links;
+    } else if (kind == "html_block") {
+      valid = Literal(n).trimmed() == "<!-- pagebreak -->";
+      ++breaks;
+    } else if (kind == "html_inline" || kind == "code_block" ||
+               kind == "thematic_break" || kind == "code" ||
+               source.Classify(n).kind != AlertKind::None)
+      valid = false;
+  }
+  if (!valid || images != result.pictures || links != result.links.size() ||
+      breaks != result.breaks || headings != result.headings ||
+      tables != result.tables) {
+    result = {};
+    result.error =
+        "The Markdown parser could not preserve the imported structure safely.";
+  }
+  return result;
+}
+docx::Result ExportWord(Input input, Cancellation cancel) {
+  OutputDiagrams(input, cancel);
+  std::unique_lock lock(parser_mutex);
+  ParsedSource source(input.source);
+  QList<Formula> formulas;
+  auto root = source.Parse(formulas);
+  source.HideMarkers(root.get());
+  auto convert = [&](auto&& self, Node* n, int depth) -> docx::Node {
+    docx::Node out;
+    if (cancel && cancel->load()) return out;
+    out.line = cmark_node_get_start_line(n);
+    out.kind = Kind(n);
+    if (depth > 128) {
+      out.kind = "unsupported";
+      return out;
+    }
+    if (out.kind == "block_quote") {
+      auto alert = source.Classify(n);
+      if (alert.kind != AlertKind::None) out.text = AlertTitle(alert.kind);
+    } else if (out.kind == "heading")
+      out.level = cmark_node_get_heading_level(n);
+    else if (out.kind == "list") {
+      out.level = cmark_node_get_list_type(n) == CMARK_ORDERED_LIST;
+      if (out.level) out.start = cmark_node_get_list_start(n);
+    } else if (out.kind == "tasklist")
+      out.text =
+          cmark_gfm_extensions_get_tasklist_item_checked(n) ? "[x] " : "[ ] ";
+    else if (out.kind == "image") {
+      out.text = Label(n);
+      out.image = Resource(input, QString::fromUtf8(cmark_node_get_url(n)));
+      return out;
+    } else if (out.kind == "link")
+      out.url = QString::fromUtf8(cmark_node_get_url(n));
+    else if (out.kind == "code_block") {
+      out.text = Literal(n);
+      int length = 0, offset = 0;
+      char fence = 0;
+      if (cmark_node_get_fenced(n, &length, &offset, &fence)) {
+        auto f = source.Fence(n, input.style.highlights, false);
+        out.url = f.language;
+        if (listing::EligibleForDiagram(f)) {
+          out.kind = "diagram";
+          if (input.mermaid) out.image = input.diagrams.value(f.literal).image;
+        }
+      }
+    } else if (out.kind == "text" && Literal(n).contains(QChar(1))) {
+      auto range = source.Range(n);
+      auto value = Literal(n);
+      out.kind = "group";
+      int pos = 0;
+      auto plain = [&](QString text) {
+        auto& part = out.children.emplaceBack();
+        part.kind = "text";
+        part.line = out.line;
+        part.text = text;
+      };
+      for (auto& f : formulas) {
+        if (f.source.b <= range.a || f.source.a >= range.b) continue;
+        int left = qMax(range.a, f.source.a), right = qMin(range.b, f.source.b);
+        int count = input.source.mid(left, right - left).toUtf8().size();
+        int at = value.indexOf(QString(count, QChar(1)), pos);
+        if (at < 0) continue;
+        plain(value.mid(pos, at - pos));
+        if (f.source.a >= range.a) {
+          auto& eq = out.children.emplaceBack();
+          eq.kind = "formula";
+          eq.line = out.line;
+          eq.text = input.source.mid(f.source.a, f.source.b - f.source.a);
+          eq.image = Math(input.source.mid(f.body.a, f.body.b - f.body.a),
+                          f.display, input.style.formulaFont)
+                         .image;
+        }
+        pos = at + count;
+      }
+      plain(value.mid(pos));
+    } else if (!cmark_node_first_child(n))
+      out.text = Literal(n);
+    for (auto* child = cmark_node_first_child(n); child;
+         child = cmark_node_next(child))
+      out.children.append(self(self, child, depth + 1));
+    if (out.kind == "table") {
+      auto* align = cmark_gfm_extensions_get_table_alignments(n);
+      int count = cmark_gfm_extensions_get_table_columns(n);
+      if (align)
+        for (auto& row : out.children)
+          for (int i = 0; i < count && i < row.children.size(); ++i)
+            row.children[i].level = align[i];
+    }
+    return out;
+  };
+  auto& layout = input.style.page;
+  auto font = input.style.fonts[0];
+  auto model = convert(convert, root.get(), 0);
+  root.reset();
+  lock.unlock();
+  return docx::Export(
+      model,
+      {layout.fullRectPoints().size(), layout.marginsPoints(), font.family(),
+       font.pointSizeF() > 0 ? font.pointSizeF() : 12},
+      cancel);
+}
+Rendered RenderOutput(Input input, Cancellation cancel) {
+  OutputDiagrams(input, cancel);
   return Render(input);
 }
 QList<OutlineEntry> DocumentOutline(const QString& source) {

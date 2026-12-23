@@ -197,6 +197,9 @@ class Window : public QMainWindow {
   void Activate(int pos);
   void Table(QString cmd);
   void File(bool create, QString file = {});
+  void Word(bool importing, QString file = {});
+  bool WordReport(QString confirm = {});
+  QString wordReport;
   QMenu* recent;
   static constexpr int recentLimit = 5;
   void UpdateRecent(QString path = {});

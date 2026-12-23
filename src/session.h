@@ -2,8 +2,10 @@
 
 #include <QByteArray>
 #include <QList>
+#include <QMap>
 #include <QString>
 #include <QUuid>
+#include <functional>
 
 struct Selection {
   int a = 0, b = 0;
@@ -46,6 +48,8 @@ struct PreparedText {
 };
 
 QString AtomicWrite(const QString& path, const QByteArray& bytes);
+QString WriteWordCopy(const QString& path, const QByteArray& bytes,
+                      const std::function<bool(int)>& proceed);
 QByteArray Digest(const QByteArray& bytes);
 bool SameFile(const QString& a, const QString& b);
 
@@ -53,6 +57,9 @@ class Session {
  public:
   Text text;
   QString path, recovery;
+  QString importedFrom;
+  QMap<QString, QByteArray> assets;
+  void Import(QString file, QString markdown, QMap<QString, QByteArray> images);
   QByteArray fingerprint;
   bool bom = false;
   Selection pos;

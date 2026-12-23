@@ -29,7 +29,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ qt6-base-dev qt6-svg-dev qt6-qpa-plugins fonts-dejavu-core dpkg-dev
+          sudo apt-get install -y cmake ninja-build g++ qt6-base-dev qt6-svg-dev qt6-qpa-plugins fonts-dejavu-core dpkg-dev libzip-dev
 
       - name: Install Windows dependencies
         if: runner.os == 'Windows'
@@ -44,6 +44,7 @@ jobs:
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-qt6-base
             mingw-w64-ucrt-x86_64-qt6-svg
+            mingw-w64-ucrt-x86_64-libzip
             ${{ matrix.config == 'Release' && 'mingw-w64-ucrt-x86_64-qt6-static mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-nsis' || '' }}
             ${{ matrix.config == 'Release' && 'mingw-w64-ucrt-x86_64-libwebp mingw-w64-ucrt-x86_64-libtiff' || '' }}
 
@@ -57,6 +58,8 @@ jobs:
           (cd fixtures && sha256sum -c SHA256SUMS)
       - name: Check 1.0.7 fixtures
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/check_cases.py
+      - name: Check DOCX fixtures
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/check_fixtures.py
       - name: Prepare Merman
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/merman.py
       - name: Fetch pinned source dependencies
@@ -88,6 +91,10 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1
           UBSAN_OPTIONS: halt_on_error=1
         run: python3 tools/build.py Debug
+
+      - name: Check exported DOCX relationships and content
+        if: matrix.config == 'Release'
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/check_docx_output.py build/${{ runner.os == 'Windows' && 'win' || 'linux' }}-Release
 
       - name: Package Windows
         if: matrix.config == 'Release' && runner.os == 'Windows'
