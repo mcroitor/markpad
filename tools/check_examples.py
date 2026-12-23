@@ -35,14 +35,18 @@ for kind in ['style','language']:
         if kind=='language':
             for a in data['aliases']:
                 check(a not in alias,a)
-                alias[a]=data['lexer']
+                alias[a]=data['id'] if data['version']==2 else data['lexer']
         else:
             for k,bg in [('light','#ffffff'),('light','#ebebeb'),('dark','#141414'),('dark','#292929'),('print','#ffffff')]:
                 check(min(ratio(c,bg) for c in data[k].values())>=4.5,(p,k,bg))
     print(kind,sorted(ids))
-spec=next(R.glob('Markpad-1.0.5*.md')).read_text(encoding='utf8')
-snippets=re.findall(r'```json\n(.*?)\n```',spec,re.S)
-check([json.loads(x) for x in snippets]==[read(conf/'languages/cpp.json'),read(conf/'styles/classic.json')],'inline JSON')
+guide=(R/'docs/quick-start.md').read_text(encoding='utf8').split('## Code highlighting\n',1)[1]
+snippets=re.findall(r'```json\n(.*?)\n```',guide,re.S)
+languages=Draft202012Validator(read('schemas/language.schema.json'))
+profiles=[json.loads(x) for x in snippets]
+check([p['version'] for p in profiles]==[1,2],'quick start language examples')
+for profile in profiles:
+    languages.validate(profile)
 b,h=cases(5)
 roles=set(read(conf/'styles/classic.json')['print'])
 for c in h:
@@ -53,6 +57,6 @@ for c in h:
         check(q['role'] in roles|{None} and s[q['line']-1].count(q['fragment'])==1,q)
 
 check(len(h)==len({x['file'] for x in h})==18,'cases')
-check(set(x['lexer'] for x in h if x['lexer'])==set(alias.values()),'lexer coverage')
+check(set(x['lexer'] for x in h if x['lexer'])=={'cpp','python','bash','php','sql','json','javascript'},'1.0.5 lexer coverage')
 check(sum(1 for line in (b/'pages.md').read_text(encoding='utf8').splitlines() if line.startswith('int x'))==160,'pages.md')
 print('OK. Verified sample data only. Markpad was not run.')

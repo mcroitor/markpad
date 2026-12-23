@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "id": "xml",
+  "lexer": "xml",
+  "aliases": ["xml"],
+  "numbers": "off",
+  "blockComments": [{"start": "<!--", "end": "-->"}],
+  "strings": [
+    {"start": "\"", "end": "\"", "escape": "none", "multiline": true},
+    {"start": "'", "end": "'", "escape": "none", "multiline": true},
+    {"start": "<![CDATA[", "end": "]]>", "escape": "none", "multiline": true}
+  ]
+}

@@ -1,78 +1,78 @@
 #include <QCache>
 #include <QRegularExpression>
-#include <QSet>
 
 #include "highlights.h"
 
 namespace listing {
 namespace {
-QSet<QString> Words(const QString& list) {
-  const auto words = list.split(' ');
-  return {words.cbegin(), words.cend()};
+// Rules are ordered by decreasing opener length (e.g. Python triple quotes).
+const Region* Match(const Grammar& grammar, QStringView s, int start) {
+  for (const auto& region : grammar.regions) {
+    if (region.start.front() != s[start] ||
+        !s.sliced(start).startsWith(region.start))
+      continue;
+    if (grammar.lexer == "bash" && region.start == "#" && start &&
+        !s[start - 1].isSpace() &&
+        !QStringView(u";|&()").contains(s[start - 1]))
+      continue;
+    return &region;
+  }
+  return nullptr;
 }
 
-QList<Token> Scan(const QString& lexer, const QString& s) {
-  if (s.isEmpty()) return {};
-  if (lexer.isEmpty()) return {{0, int(s.size()), Plain}};
-  static const QHash<QString, QSet<QString>> keywords{
-      {"python", Words("False None True and as assert async await break case "
-                       "class continue def del elif else except finally for "
-                       "from global if import in is lambda match nonlocal not "
-                       "or pass raise return try while with yield")},
-      {"bash",
-       Words("if then elif else fi for in do done while until case esac select "
-             "function time coproc echo export local read set source return "
-             "break continue exit declare unset printf")},
-      {"php",
-       Words("abstract and array as break callable case catch class clone "
-             "const continue declare default die do echo else elseif empty "
-             "endfor endforeach endif endswitch endwhile enum eval exit "
-             "extends false final finally fn for foreach function global if "
-             "implements include include_once instanceof interface isset match "
-             "namespace new null or print private protected public readonly "
-             "require require_once return static switch throw trait true try "
-             "unset use var while xor yield")},
-      {"javascript",
-       Words(
-           "async await break case catch class const continue debugger default "
-           "delete do else export extends false finally for from function if "
-           "import in instanceof let new null of return static super switch "
-           "this throw true try typeof undefined var void while with yield")},
-      {"sql",
-       Words(
-           "add all alter and any as asc begin between by case cast check "
-           "column commit constraint create cross database default delete desc "
-           "distinct drop else end except exists false fetch foreign from full "
-           "grant group having in index inner insert into is join key left "
-           "like limit not null offset on or order outer primary procedure "
-           "references return returning right rollback select set table then "
-           "top true union unique update using values view when where with")},
-      {"json", Words("true false null")},
-      {"cpp",
-       Words("alignas alignof and asm auto break case catch class concept "
-             "const consteval constexpr constinit const_cast continue co_await "
-             "co_return co_yield decltype default delete do dynamic_cast else "
-             "enum explicit export extern false for friend goto if inline "
-             "mutable namespace new noexcept not nullptr operator or private "
-             "protected public register reinterpret_cast requires return "
-             "sizeof static static_assert static_cast struct switch template "
-             "this thread_local throw true try typedef typeid typename union "
-             "using virtual volatile while xor")}};
-  static const auto types = Words(
-      "bool char char8_t char16_t char32_t double float int long short signed "
-      "unsigned void wchar_t size_t string");
+int StringEnd(QStringView s, int i, const Region& region) {
+  while (i < s.size()) {
+    if (s.sliced(i).startsWith(region.end)) {
+      i += region.end.size();
+      if (region.escape != Region::Double ||
+          !s.sliced(i).startsWith(region.end))
+        break;
+      i += region.end.size();
+    } else {
+      auto c = s[i++];
+      if (c == '\n' && !region.multiline) break;
+      if (c == '\\' && region.escape == Region::Backslash && i < s.size()) ++i;
+    }
+  }
+  return i;
+}
+
+bool MappingColon(QStringView s, int i) {
+  return i < s.size() && s[i] == ':' &&
+         (i + 1 == s.size() || s[i + 1].isSpace() ||
+          QStringView(u"[]{},").contains(s[i + 1]));
+}
+
+// A block scalar continues through blank lines and more deeply indented lines.
+int BlockEnd(const QString& s, int start) {
+  int line = start;
+  while (line && s[line - 1] != '\n') --line;
+  int indent = 0;
+  while (s[line + indent] == ' ') ++indent;
+  int i = s.indexOf('\n', start);
+  if (i < 0) return s.size();
+  while (++i < s.size()) {
+    int j = i;
+    while (j < s.size() && s[j] == ' ') ++j;
+    if (j == s.size()) return j;
+    if (s[j] != '\n' && j - i <= indent) break;
+    i = s.indexOf('\n', j);
+    if (i < 0) return s.size();
+  }
+  return i;
+}
+
+QList<Token> Scan(const Grammar& grammar, const QString& s) {
   static const QRegularExpression number(
       R"((?:0[xX][\da-fA-F]+|0[bB][01]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)[uUlLfF]*)");
-  const bool cpp = lexer == "cpp";
-  const bool py = lexer == "python", sh = lexer == "bash", php = lexer == "php";
-  const bool sql = lexer == "sql", js = lexer == "javascript",
-             json = lexer == "json";
-  const bool slash = cpp || js || php;
-  static const auto sqlTypes = Words(
-      "int integer varchar char float decimal numeric boolean date timestamp "
-      "text bigint smallint real double");
-  const auto keys = keywords.value(lexer);
-  if (keys.empty()) return {};
+  static const QRegularExpression jsonNumber(
+      R"(\A-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\z)");
+  static const QRegularExpression yamlNumber(
+      R"(\A(?:0x[0-9a-fA-F]+|0o[0-7]+|[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\z)");
+  const bool xml = grammar.lexer == "xml", yaml = grammar.lexer == "yaml";
+  bool tag = false, elementName = false;
+  const bool cpp = grammar.lexer == "cpp", sh = grammar.lexer == "bash",
+             php = grammar.lexer == "php", js = grammar.lexer == "javascript";
   QList<Token> tokens;
   const int n = s.size();
   int i = 0;
@@ -87,18 +87,71 @@ QList<Token> Scan(const QString& lexer, const QString& s) {
     Role role = Plain;
     if (c.isSpace()) {
       while (at(i).isSpace()) ++i;
-    } else if ((slash && c == '/' && next == '/') ||
-               (sql && c == '-' && next == '-') ||
-               (c == '#' &&
-                (py || php ||
-                 (sh && (!start || s[start - 1].isSpace() ||
-                         QStringView(u";|&()").contains(s[start - 1])))))) {
-      role = Comment;
-      until(u"\n");
-    } else if ((slash || sql) && c == '/' && next == '*') {
-      role = Comment;
-      ++i;
-      until(u"*/");
+    } else if (xml && !tag && c != '<') {
+      if (c == '&') {
+        while (at(i).isLetterOrNumber() || at(i) == '#' || at(i) == '_') ++i;
+        if (at(i) == ';') {
+          ++i;
+          role = Directive;
+        }
+      } else {
+        while (i < n && s[i] != '<' && s[i] != '&') ++i;
+      }
+    } else if (auto* region = Match(grammar, s, start)) {
+      i = start + region->start.size();
+      role = region->role;
+      if (role == String) {
+        i = StringEnd(s, i, *region);
+        if (yaml && at(i) == ':') role = Type;
+      } else if (region->end.isEmpty())
+        until(u"\n");
+      else
+        until(region->end);
+    } else if (xml) {
+      role = Operator;
+      if (c == '<' && (next == '?' || next == '!')) {
+        role = Directive;
+        until(next == '?' ? u"?>" : u">");
+      } else if (c == '<') {
+        tag = elementName = true;
+      } else if (c == '>') {
+        tag = false;
+      } else if (c.isLetter() || c == '_' || c == ':') {
+        while (at(i).isLetterOrNumber() || QStringView(u"_-.:").contains(at(i)))
+          ++i;
+        role = elementName ? Keyword : Type;
+        elementName = false;
+      }
+    } else if (yaml) {
+      const QStringView flow = u"[]{},";
+      if (flow.contains(c) || MappingColon(s, start) ||
+          ((c == '-' || c == '?') && next.isSpace())) {
+        role = Operator;
+      } else if (c == '|' || c == '>') {
+        i = BlockEnd(s, start);
+        role = String;
+      } else if (c == '&' || c == '*' || c == '!' || c == '%') {
+        while (i < n && !s[i].isSpace() && !flow.contains(s[i])) ++i;
+        role = Directive;
+      } else {
+        while (i < n && s[i] != '\n' && !flow.contains(s[i]) &&
+               !MappingColon(s, i) &&
+               !(s[i - 1].isSpace() && Match(grammar, s, i)))
+          ++i;
+        auto value = s.mid(start, i - start).trimmed();
+        if (MappingColon(s, i))
+          role = Type;
+        else if (value == "---" || value == "...")
+          role = Directive;
+        else if (value == "~")
+          role = Keyword;
+        else if (grammar.numbers != Grammar::Off &&
+                 yamlNumber.match(value).hasMatch())
+          role = Number;
+        else
+          role = grammar.words.value(
+              grammar.caseSensitive ? value : value.toCaseFolded(), String);
+      }
     } else if (cpp && c == '#') {
       role = Directive;
       while (at(i) == ' ' || at(i) == '\t') ++i;
@@ -113,32 +166,16 @@ QList<Token> Scan(const QString& lexer, const QString& s) {
     } else if (php && c == '<' && QStringView(s).mid(i, 4) == u"?php") {
       role = Directive;
       i += 4;
-    } else if (c == '"' || (!json && c == '\'') ||
-               ((js || sh || php) && c == '`')) {
-      role = String;
-      bool triple = py && next == c && at(i + 1) == c;
-      if (triple) i += 2;
-      while (i < n) {
-        QChar x = s[i++];
-        if (x == '\\' && !sql && !(sh && c == '\'') && i < n)
-          ++i;
-        else if (x == c) {
-          if (triple) {
-            if (at(i) == c && at(i + 1) == c) {
-              i += 2;
-              break;
-            }
-          } else if (sql && at(i) == c)
-            ++i;
-          else
-            break;
-        } else if (x == '\n' && !triple && !sql && !sh && !php && c != '`')
-          break;
-      }
-    } else if (c.isDigit() || (c == '.' && next.isDigit()) ||
-               (json && c == '-' && next.isDigit())) {
-      // The literal comes from cmark's UTF-8. Avoid validating the entire
-      // listing again for each number.
+    } else if (grammar.numbers == Grammar::Json && (c.isDigit() || c == '-')) {
+      while (i < n && !at(i).isSpace() && !QStringView(u",]}").contains(at(i)))
+        ++i;
+      if (jsonNumber.match(s.mid(start, i - start)).hasMatch()) role = Number;
+    } else if (grammar.numbers != Grammar::Off &&
+               grammar.numbers != Grammar::Json &&
+               (c.isDigit() || (c == '.' && next.isDigit()) ||
+                (grammar.numbers == Grammar::Signed && c == '-' &&
+                 next.isDigit()))) {
+      // cmark already validated the listing's UTF-8.
       auto m = number.match(
           s, start + (c == '-'), QRegularExpression::NormalMatch,
           QRegularExpression::AnchorAtOffsetMatchOption |
@@ -158,12 +195,8 @@ QList<Token> Scan(const QString& lexer, const QString& s) {
       while (at(i).isLetterOrNumber() || at(i) == '_' || (js && at(i) == '$'))
         ++i;
       QString word = s.mid(start, i - start);
-      if (sql || php) word = word.toLower();
-      role =
-          keys.contains(word) ? Keyword
-          : ((cpp && types.contains(word)) || (sql && sqlTypes.contains(word)))
-              ? Type
-              : Identifier;
+      if (!grammar.caseSensitive) word = word.toCaseFolded();
+      role = grammar.words.value(word, Identifier);
     } else if (QStringView(u"+-*/%=<>!&|^~?:;,.()[]{}").contains(c)) {
       role = Operator;
     } else if (c.isHighSurrogate() && next.isLowSurrogate()) {
@@ -175,13 +208,16 @@ QList<Token> Scan(const QString& lexer, const QString& s) {
 }
 }  // namespace
 
-QList<Token> Lex(const QString& lexer, const QString& text) {
-  // A worker never shares mutable state with the UI. Palette changes and
-  // edits elsewhere in the document keep the same literal/grammar key.
+QList<Token> Lex(const Config& config, const QString& lexer,
+                 const QString& text) {
+  if (text.isEmpty()) return {};
+  if (lexer.isEmpty()) return {{0, int(text.size()), Plain}};
+  auto grammar = config.grammars.constFind(lexer);
+  if (grammar == config.grammars.cend()) return {};
   static thread_local QCache<QString, QList<Token>> cache(16 * 1024 * 1024);
-  const auto key = lexer + '\n' + text;
+  const auto key = QString::number(config.revision) + ':' + lexer + '\n' + text;
   if (auto* hit = cache.object(key)) return *hit;
-  auto tokens = Scan(lexer, text);
+  auto tokens = Scan(grammar.value(), text);
   cache.insert(key, new QList<Token>(tokens),
                128 + key.size() * 2 + tokens.size() * qsizetype(sizeof(Token)));
   return tokens;

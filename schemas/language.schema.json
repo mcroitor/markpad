@@ -3,22 +3,11 @@
   "type": "object",
   "properties": {
     "version": {
-      "const": 1
+      "enum": [1, 2]
     },
     "id": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]{0,47}$"
-    },
-    "lexer": {
-      "enum": [
-        "cpp",
-        "python",
-        "bash",
-        "php",
-        "sql",
-        "json",
-        "javascript"
-      ]
     },
     "aliases": {
       "type": "array",
@@ -37,5 +26,54 @@
     "lexer",
     "aliases"
   ],
-  "additionalProperties": false
+  "if": { "properties": { "version": { "const": 1 } } },
+  "then": {
+    "properties": {
+      "lexer": { "enum": ["cpp", "python", "bash", "php", "sql", "json", "javascript"] }
+    }
+  },
+  "else": {
+    "properties": {
+      "lexer": { "enum": ["generic", "cpp", "bash", "php", "javascript", "yaml", "xml"] },
+      "caseSensitive": { "type": "boolean", "default": true },
+      "numbers": { "enum": ["standard", "signed", "json", "off"], "default": "standard" },
+      "keywords": { "$ref": "#/$defs/words" },
+      "types": { "$ref": "#/$defs/words" },
+      "literals": { "$ref": "#/$defs/words" },
+      "lineComments": {
+        "type": "array", "maxItems": 16, "uniqueItems": true,
+        "items": { "$ref": "#/$defs/delimiter" }
+      },
+      "blockComments": {
+        "type": "array", "maxItems": 16, "uniqueItems": true,
+        "items": { "$ref": "#/$defs/pair", "unevaluatedProperties": false }
+      },
+      "strings": {
+        "type": "array", "maxItems": 16, "uniqueItems": true,
+        "items": {
+          "$ref": "#/$defs/pair",
+          "properties": {
+            "escape": { "enum": ["backslash", "double", "none"], "default": "backslash" },
+            "multiline": { "type": "boolean", "default": false }
+          },
+          "unevaluatedProperties": false
+        }
+      }
+    }
+  },
+  "unevaluatedProperties": false,
+  "$defs": {
+    "words": {
+      "type": "array", "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "delimiter": { "type": "string", "pattern": "^[!-~]{1,16}$" },
+    "pair": {
+      "type": "object", "required": ["start", "end"],
+      "properties": {
+        "start": { "$ref": "#/$defs/delimiter" },
+        "end": { "$ref": "#/$defs/delimiter" }
+      }
+    }
+  }
 }

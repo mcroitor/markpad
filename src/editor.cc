@@ -107,7 +107,7 @@ class Highlight : public QSyntaxHighlighter {
   void Refresh() {
     colors = config.Colors(
         false, editor->palette().color(QPalette::Base).lightness() < 128);
-    if (languages != config.aliases || active != config.enabled)
+    if (grammarRevision != config.revision || active != config.enabled)
       Analyze(document()->toPlainText());
     rehighlight();
   }
@@ -116,12 +116,12 @@ class Highlight : public QSyntaxHighlighter {
   QPlainTextEdit* editor;
   const listing::Config& config;
   listing::Palette colors;
-  QHash<QString, QString> languages;
+  quint64 grammarRevision = 0;
   bool active = false;
   QHash<int, QList<listing::Token>> lines;
   QHash<int, Alert> alerts;
   void Analyze(const QString& source) {
-    languages = config.aliases;
+    grammarRevision = config.revision;
     active = config.enabled;
     lines.clear();
     alerts.clear();

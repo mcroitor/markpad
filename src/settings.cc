@@ -291,7 +291,7 @@ void Window::Settings() {
         false, sample->palette().color(QPalette::Base).lightness() < 128);
     const QString text = "int n = 42; // example\nreturn n;";
     QTextCursor cursor(sample->document());
-    for (auto t : listing::Lex("cpp", text)) {
+    for (auto t : listing::Lex(config, "cpp", text)) {
       QTextCharFormat fmt;
       if (enabled->isChecked()) fmt.setForeground(colors[t.role]);
       cursor.insertText(text.mid(t.start, t.end - t.start), fmt);
@@ -323,12 +323,18 @@ void Window::Settings() {
     config.Reload();
     populate();
   });
-  connect(styleFolder, &QPushButton::clicked, &dlg, [&] {
-    auto path = listing::Config::Folder() + "/styles";
+  auto* languageFolder = new QPushButton(tr("Open languages folder"));
+  highlighting->addRow(languageFolder);
+  auto openFolder = [error, this](QString subdir) {
+    auto path = listing::Config::Folder() + subdir;
     if (!QDir().mkpath(path) ||
         !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
       error->setText(tr("Cannot open %1").arg(path));
-  });
+  };
+  connect(styleFolder, &QPushButton::clicked, &dlg,
+          [openFolder] { openFolder("/styles"); });
+  connect(languageFolder, &QPushButton::clicked, &dlg,
+          [openFolder] { openFolder("/languages"); });
   toggle(general, tr("Save recovery copies"), next.recovery);
   auto* interval = number(next.interval, 1, 86400);
   general->addRow(tr("Interval (seconds)"), interval);

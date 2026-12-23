@@ -1,10 +1,64 @@
 {
-  "version": 1,
+  "version": 2,
   "id": "bash",
   "lexer": "bash",
   "aliases": [
     "bash",
     "sh",
     "shell"
+  ],
+  "keywords": [
+    "if",
+    "then",
+    "elif",
+    "else",
+    "fi",
+    "for",
+    "in",
+    "do",
+    "done",
+    "while",
+    "until",
+    "case",
+    "esac",
+    "select",
+    "function",
+    "time",
+    "coproc",
+    "echo",
+    "export",
+    "local",
+    "read",
+    "set",
+    "source",
+    "return",
+    "break",
+    "continue",
+    "exit",
+    "declare",
+    "unset",
+    "printf"
+  ],
+  "literals": [],
+  "lineComments": [
+    "#"
+  ],
+  "strings": [
+    {
+      "start": "\"",
+      "end": "\"",
+      "multiline": true
+    },
+    {
+      "start": "'",
+      "end": "'",
+      "escape": "none",
+      "multiline": true
+    },
+    {
+      "start": "`",
+      "end": "`",
+      "multiline": true
+    }
   ]
 }

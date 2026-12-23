@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "id": "yaml",
+  "lexer": "yaml",
+  "aliases": ["yaml", "yml"],
+  "literals": ["true", "True", "TRUE", "false", "False", "FALSE", "null", "Null", "NULL"],
+  "numbers": "signed",
+  "lineComments": ["#"],
+  "strings": [
+    {"start": "\"", "end": "\"", "multiline": true},
+    {"start": "'", "end": "'", "escape": "double", "multiline": true}
+  ]
+}
