@@ -13,6 +13,8 @@ Microsoft Visual C++ Redistributable x64 (VCRUNTIME140.dll).
 папку с `markpad.exe` в Windows или каталог `usr` из DEB в Ubuntu.
 Скрипт проверяет файлы и вызывает помощник для пяти типов диаграмм.
 Измерения и сценарии приведены в [отчёте 1.0.7](docs/verification-1.0.7.ru.md).
+Проверки GitHub Alerts, образцы экспорта и команда виртуальной печати —
+в [отчёте 1.0.8](docs/verification-1.0.8.ru.md).
 
 Проверяемые комплекты — [TASK.md](TASK.md), D-02. Нужны GCC с C++20, CMake ≥ 3.22, Ninja, Qt ≥ 6.8 (Core, Gui, Widgets, Concurrent, PrintSupport, Svg, Test, плагины платформы, JPEG и печати), Python 3.10+ для вспомогательных команд, Git. Qt SVG для Windows UCRT64: `mingw-w64-ucrt-x86_64-qt6-svg`, Ubuntu: `qt6-svg-dev`. Для GUI-тестов необходим графический сеанс. Используйте отдельные каталоги сборки для Windows и WSL.
 

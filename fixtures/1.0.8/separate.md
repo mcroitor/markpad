@@ -1,0 +1,5 @@
+> [!WARNING]
+> A
+
+> [!CAUTION]
+> B

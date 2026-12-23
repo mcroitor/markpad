@@ -1,0 +1,417 @@
+{
+  "cases": [
+    {
+      "file": "note.md",
+      "alerts": [
+        {
+          "kind": "NOTE",
+          "line": 1,
+          "end": 2
+        }
+      ],
+      "portable": true
+    },
+    {
+      "file": "tip.md",
+      "alerts": [
+        {
+          "kind": "TIP",
+          "line": 1,
+          "end": 2
+        }
+      ],
+      "portable": true
+    },
+    {
+      "file": "important.md",
+      "alerts": [
+        {
+          "kind": "IMPORTANT",
+          "line": 1,
+          "end": 2
+        }
+      ],
+      "portable": true
+    },
+    {
+      "file": "warning.md",
+      "alerts": [
+        {
+          "kind": "WARNING",
+          "line": 1,
+          "end": 2
+        }
+      ],
+      "portable": true
+    },
+    {
+      "file": "caution.md",
+      "alerts": [
+        {
+          "kind": "CAUTION",
+          "line": 1,
+          "end": 2
+        }
+      ],
+      "portable": true
+    },
+    {
+      "file": "spelling.md",
+      "alerts": [
+        {
+          "kind": "TIP",
+          "line": 1,
+          "end": 2
+        }
+      ],
+      "portable": false
+    },
+    {
+      "file": "empty.md",
+      "alerts": [
+        {
+          "kind": "NOTE",
+          "line": 1,
+          "end": 2
+        }
+      ],
+      "portable": false
+    },
+    {
+      "file": "marker-only.md",
+      "alerts": [
+        {
+          "kind": "TIP",
+          "line": 1,
+          "end": 1
+        }
+      ],
+      "portable": false
+    },
+    {
+      "file": "lazy.md",
+      "alerts": [
+        {
+          "kind": "NOTE",
+          "line": 1,
+          "end": 3
+        }
+      ],
+      "portable": false
+    },
+    {
+      "file": "repeated.md",
+      "alerts": [
+        {
+          "kind": "NOTE",
+          "line": 1,
+          "end": 4
+        }
+      ],
+      "portable": false
+    },
+    {
+      "file": "separate.md",
+      "alerts": [
+        {
+          "kind": "WARNING",
+          "line": 1,
+          "end": 2
+        },
+        {
+          "kind": "CAUTION",
+          "line": 4,
+          "end": 5
+        }
+      ],
+      "portable": true
+    },
+    {
+      "file": "mixed-eol.md",
+      "alerts": [
+        {
+          "kind": "IMPORTANT",
+          "line": 3,
+          "end": 5
+        }
+      ],
+      "portable": false
+    },
+    {
+      "file": "body.md",
+      "alerts": [
+        {
+          "kind": "TIP",
+          "line": 1,
+          "end": 11
+        }
+      ],
+      "portable": true
+    },
+    {
+      "file": "diagram.md",
+      "alerts": [
+        {
+          "kind": "NOTE",
+          "line": 1,
+          "end": 11
+        }
+      ],
+      "portable": true
+    },
+    {
+      "file": "nested-body.md",
+      "alerts": [
+        {
+          "kind": "IMPORTANT",
+          "line": 1,
+          "end": 5
+        }
+      ],
+      "portable": false
+    },
+    {
+      "file": "unknown.md",
+      "alerts": [],
+      "portable": false
+    },
+    {
+      "file": "same-line.md",
+      "alerts": [],
+      "portable": false
+    },
+    {
+      "file": "escaped.md",
+      "alerts": [],
+      "portable": false
+    },
+    {
+      "file": "not-first.md",
+      "alerts": [],
+      "portable": false
+    },
+    {
+      "file": "blank-first.md",
+      "alerts": [],
+      "portable": false
+    },
+    {
+      "file": "inline.md",
+      "alerts": [],
+      "portable": false
+    },
+    {
+      "file": "reference.md",
+      "alerts": [],
+      "portable": false
+    },
+    {
+      "file": "no-quote.md",
+      "alerts": [],
+      "portable": false
+    },
+    {
+      "file": "nested-quote.md",
+      "alerts": [],
+      "portable": false
+    },
+    {
+      "file": "list.md",
+      "alerts": [],
+      "portable": false
+    },
+    {
+      "file": "fenced.md",
+      "alerts": [],
+      "portable": false
+    },
+    {
+      "file": "indented.md",
+      "alerts": [],
+      "portable": false
+    },
+    {
+      "file": "inner-code.md",
+      "alerts": [],
+      "portable": false
+    },
+    {
+      "file": "html.md",
+      "alerts": [],
+      "portable": false
+    },
+    {
+      "file": "partial.md",
+      "alerts": [],
+      "portable": false
+    },
+    {
+      "file": "ordinary.md",
+      "alerts": [],
+      "portable": false
+    },
+    {
+      "file": "spaces.md",
+      "alerts": [],
+      "portable": false
+    },
+    {
+      "file": "entity.md",
+      "alerts": [],
+      "portable": false
+    },
+    {
+      "file": "long.md",
+      "alerts": [
+        {
+          "kind": "WARNING",
+          "line": 3,
+          "end": 163
+        }
+      ],
+      "portable": true
+    },
+    {
+      "file": "showcase.md",
+      "alerts": [
+        {
+          "kind": "NOTE",
+          "line": 5,
+          "end": 6
+        },
+        {
+          "kind": "TIP",
+          "line": 10,
+          "end": 11
+        },
+        {
+          "kind": "IMPORTANT",
+          "line": 15,
+          "end": 16
+        },
+        {
+          "kind": "WARNING",
+          "line": 20,
+          "end": 21
+        },
+        {
+          "kind": "CAUTION",
+          "line": 25,
+          "end": 26
+        }
+      ],
+      "portable": true
+    }
+  ],
+  "operations": [
+    {
+      "name": "wrap",
+      "action": "TIP",
+      "fromLine": 1,
+      "toLine": 2
+    },
+    {
+      "name": "insert",
+      "action": "NOTE",
+      "fromLine": 3,
+      "toLine": 3
+    },
+    {
+      "name": "promote",
+      "action": "IMPORTANT",
+      "fromLine": 1,
+      "toLine": 1
+    },
+    {
+      "name": "change",
+      "action": "WARNING",
+      "fromLine": 4,
+      "toLine": 4
+    },
+    {
+      "name": "noop",
+      "action": "TIP",
+      "fromLine": 4,
+      "toLine": 4
+    },
+    {
+      "name": "remove",
+      "action": "blockquote",
+      "fromLine": 4,
+      "toLine": 4
+    },
+    {
+      "name": "body-edit",
+      "action": "replace:Текст→Новый текст",
+      "fromLine": 4,
+      "toLine": 4
+    },
+    {
+      "name": "format",
+      "action": "format",
+      "fromLine": 1,
+      "toLine": 13
+    },
+    {
+      "name": "refuse",
+      "action": "NOTE",
+      "fromLine": 5,
+      "toLine": 5
+    }
+  ],
+  "sha256": {
+    "blank-first.md": "17e41eb789edc4ef569719e4896d32d3a80b23f5a57c9529b5ed489bb3242830",
+    "body-edit.in.md": "f9d6e7996674654dd8731e621f23cbc0afb553e4468ec544dc26dd02e667eb85",
+    "body-edit.out.md": "5132911c5880eb8477ecebb65c4d1aefabb071f0cf2fcda7fc6801e4b576fbd0",
+    "body.md": "9012f6a8a66ea456b4448f69261f9f3fba0c7466761cc5ae9e3795aa22b9eb21",
+    "caution.md": "13de6a01cb1da0853012ee21ac1abba84049857adbd4a6222cd85dd8926114d9",
+    "change.in.md": "f9d6e7996674654dd8731e621f23cbc0afb553e4468ec544dc26dd02e667eb85",
+    "change.out.md": "b4501efcb6868fe216d3b39a914c7a925eb3e624943a4d6b6d3d0613227317c9",
+    "diagram.md": "d10ff7630e368885b4ab2892a6ba19394a020a74fee26f86ca12650ac263c878",
+    "empty.md": "a335266f4624dd7bde13ea197f386555233f36e457a38b07bd8a93ad2a270add",
+    "entity.md": "bdd13747dd8c1836ca2e4afa66a7661e2c323eaedff028a97847afb9a4457926",
+    "escaped.md": "f0ad48a16e94f53f2a9979206c0c039c86a4fb65cd99d7f1ec68ef2e13fd47d0",
+    "fenced.md": "c6a0bfff449ab46db0dfa1e8afad8aa0d25fb0bcf3c01597c483bbe4a75bce01",
+    "format.in.md": "d10ff7630e368885b4ab2892a6ba19394a020a74fee26f86ca12650ac263c878",
+    "format.out.md": "d10ff7630e368885b4ab2892a6ba19394a020a74fee26f86ca12650ac263c878",
+    "html.md": "b4bb81920ece58d42b10e678fcf81a0689a3e071ea9acd5e99ef36f8f36eafab",
+    "important.md": "25929c5e9d03bc3afb8252648e4730fc51fc323aacd473e7360e983b2445804a",
+    "indented.md": "13245932409c495581ea2bd6d7f414801988fc98ed359c67917462e826e41156",
+    "inline.md": "dbf2cf2ff01a1f3d78011ad3565f911b5beff15ab29144d43f3a8cd80c103898",
+    "inner-code.md": "5d0bdf45217dc10b443d4a6af5b285d8b090d6955080888b56de9f7a72ddbd20",
+    "insert.in.md": "9d83f46ff224a4baaae8405b8f5444d843cba40e889544daf60c0e6baeb6a0e4",
+    "insert.out.md": "0e8d2faf249e89ff5c0039eef6034c3d3bc90c3095bf13f9acd1a4e772410cf7",
+    "lazy.md": "f0c96c2d5b20b71721547e068f5ccdb96ffd7078f5f7ea3b9187593a84619c27",
+    "list.md": "07b0dd030e63f37262fadf3c7f245292199e91f06912139bdf0199d9ceccdeaf",
+    "long.md": "be956afd08afba78e4784dbb1d62af14dd5a3a66c9b24241551a03e4980e2996",
+    "marker-only.md": "30c5255be508baff0427e09615d76cf4c440485761ee5296058395831c1782a3",
+    "mixed-eol.md": "20f649b7fd412a722169a040de5194c51f1f004da6141c46ce157cc31f783b6c",
+    "nested-body.md": "6c518b3b20a0346f2d17fcb8e2c0c3bd3864debec7aff322d0e77b924a96fad3",
+    "nested-quote.md": "cf3deecf430e5f6b5d33891459c523721ca24274ed1bf6c7001176977ea3e8a3",
+    "no-quote.md": "c0abf074fb4367eb20ebf23ede53ae184f8819f1673f62d6e20be7b4b82b1acd",
+    "noop.in.md": "f9d6e7996674654dd8731e621f23cbc0afb553e4468ec544dc26dd02e667eb85",
+    "noop.out.md": "f9d6e7996674654dd8731e621f23cbc0afb553e4468ec544dc26dd02e667eb85",
+    "not-first.md": "b4ba2eb2e97ed6baaa746be30285d22c0d73eb3aa4cd9ced245bf257c547cf1a",
+    "note.md": "73d821fa1662c37145b32d5ee0180b9966c2f38d5481ac1c4a523a298b10a5ba",
+    "ordinary.md": "3a1887c4d3ec924bb0403340b3b13238d3c7ed56a3bd00ea4ff45a9deb405072",
+    "partial.md": "fc8b3b9147db5e6942097f02170cf6184243119f5a463d20c39eba3d38c1bc88",
+    "promote.in.md": "a8fb2d474c9171b963a72c7e1d3ab15b55375438affaf579909626c06dd1e6dc",
+    "promote.out.md": "762fd7405229b45b0b300e3b9620ba342f5f84aee3071f3cdb22eaa544d65932",
+    "reference.md": "acb2fa8a1b1668474f1b56e6a0ebea894df19ffc7d9b3f5c3f92fea88b104134",
+    "refuse.in.md": "d10ff7630e368885b4ab2892a6ba19394a020a74fee26f86ca12650ac263c878",
+    "refuse.out.md": "d10ff7630e368885b4ab2892a6ba19394a020a74fee26f86ca12650ac263c878",
+    "remove.in.md": "b4501efcb6868fe216d3b39a914c7a925eb3e624943a4d6b6d3d0613227317c9",
+    "remove.out.md": "fa2480b8df3c5df0bceede6323cf50788e1660136094ea829a515e9c4633a634",
+    "repeated.md": "418926e96139e7f39e3af210862080b6c4a6aa712fda4592be5c3ae2dd840e02",
+    "same-line.md": "62bb5dd66cfd5741bdbdfe38120e397d9a5a9d33ac5e30c76b6df783beb43119",
+    "separate.md": "394f955906c575ac0550f2b500a6acc2b46e6fd4022cceaf12f4bd3dc4ec7640",
+    "showcase.md": "be8a5b8feb81a50f5496c240608dc694bc4fe3b6c55b532c25d1fcbc31586ee7",
+    "spaces.md": "aa66cad30c851121ba498a122883d95b8ecd72e17f14c965cff5bca55898de91",
+    "spelling.md": "9f52c02ee08f0572dc8de943a6e66239e337b45cca7f163d8c39878c3f3fe8be",
+    "tip.md": "9209d054eccf1663b7bbf81e29d36a8cd4f1fe7e84dd9b522eb136f00d34e996",
+    "unknown.md": "1610dec7dc1f4edc02fec5de0c4391602dd7de858a19819c3f05f2a1f13ffaa3",
+    "warning.md": "eeaaf4d2bf6d040e405d5bf03787c904b7ab48bb27471e24703ac8b37ff80d3d",
+    "wrap.in.md": "5ba484c5430a5c1e66dbbadbb1f1a6cf4c805c1a625e0d44e8bb91d562ca670a",
+    "wrap.out.md": "ea13d930f708db8c05a5608b591d8bc7ddff0a1ecfdd8b2924ff5176751f43fe"
+  }
+}

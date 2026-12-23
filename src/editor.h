@@ -71,6 +71,7 @@ class Surface : public QAbstractScrollArea {
   std::function<void()> moved, reflow;
   std::function<void(QString)> insert;
   std::function<void(int)> activate;
+  std::function<void(int)> editAlert;
   std::function<void(Selection)> editDiagram;
   void Set(Rendered data, Selection pos);
   void Select(Selection pos);

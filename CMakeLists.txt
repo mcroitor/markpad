@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Markpad VERSION 1.0.7 LANGUAGES CXX)
+project(Markpad VERSION 1.0.8 LANGUAGES CXX)
 option(MARKPAD_STATIC "Use static Qt and dynamic TeXRender with MSYS2 MinGW" OFF)
 if(MARKPAD_STATIC)
   if(NOT MINGW)
@@ -133,6 +133,8 @@ if(BUILD_TESTING)
   set_tests_properties(workflow PROPERTIES TIMEOUT 90)
   add_executable(output_check tests/output.cc)
   target_link_libraries(output_check PRIVATE desktop Qt6::PrintSupport Qt6::Test)
+  add_test(NAME alert_pagination COMMAND output_check --alerts
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/1.0.8")
   if(MARKPAD_MERMAN)
     add_dependencies(output_check markpad-merman)
     add_test(NAME diagram_pagination COMMAND output_check

@@ -80,6 +80,7 @@ class Highlight : public QSyntaxHighlighter {
             [this, d](int at, int removed, int added) {
               if (!removed && !added) return;
               const bool hadFormulas = !formulas.empty();
+              const bool hadAlerts = !alerts.empty();
               auto previous = std::move(lines);
               Analyze(d->toPlainText());
               // Qt automatically refreshes the edited block. Request a full
@@ -88,8 +89,9 @@ class Highlight : public QSyntaxHighlighter {
               previous.remove(edited);
               const bool hasLine = lines.contains(edited);
               auto changed = lines.take(edited);
-              const bool refresh =
-                  hadFormulas || !formulas.empty() || previous != lines;
+              const bool refresh = hadAlerts || !alerts.empty() ||
+                                   hadFormulas || !formulas.empty() ||
+                                   previous != lines;
               if (hasLine) lines.insert(edited, std::move(changed));
               if (refresh && !pending) {
                 pending = true;
@@ -117,10 +119,13 @@ class Highlight : public QSyntaxHighlighter {
   QHash<QString, QString> languages;
   bool active = false;
   QHash<int, QList<listing::Token>> lines;
+  QHash<int, Alert> alerts;
   void Analyze(const QString& source) {
     languages = config.aliases;
     active = config.enabled;
     lines.clear();
+    alerts.clear();
+    for (const auto& a : MarkdownAlerts(source)) alerts.insert(a.source.a, a);
     editor->setProperty("listingError", QString());
     if (!source.contains("```") && !source.contains("~~~")) {
       formulas =
@@ -186,6 +191,13 @@ class Highlight : public QSyntaxHighlighter {
     }
     for (; it != formulas.cend() && it->source.a < start + line.size(); ++it)
       setFormat(it->source.a - start, it->source.b - it->source.a, colors[3]);
+    if (auto a = alerts.constFind(start); a != alerts.cend()) {
+      QTextCharFormat marker;
+      marker.setFontWeight(QFont::Bold);
+      marker.setForeground(AlertColor(
+          a->kind, editor->palette().color(QPalette::Base).lightness() < 128));
+      setFormat(a->token.a - start, a->token.b - a->token.a, marker);
+    }
   }
 };
 constexpr auto mime_name = "application/x-markpad-markdown-v1";
@@ -273,6 +285,13 @@ Window::Window() {
   };
   visual->insert = [this](QString text) { Insert(text); };
   visual->activate = [this](int pos) { Activate(pos); };
+  visual->editAlert = [this](int at) {
+    if (displayed != session.revision) return;
+    SetLayout(EnsureMarkdown(layoutState));
+    session.pos = {at, at};
+    Select();
+    code->setFocus();
+  };
   connect(code->document(), &QTextDocument::contentsChange, this,
           [this](int at, int removed, int added) {
             if (syncing || !SourceVisible(layoutState)) return;
@@ -453,6 +472,31 @@ void Window::Setup() {
   command("italic", tr("Italic"), "Ctrl+I");
   command("strike", tr("Strikethrough"));
   command("quote", tr("Blockquote"));
+  auto* alerts = format->addMenu(tr("Alert"));
+  const QStringList alertLabels{tr("Convert to Blockquote"),
+                                tr("Note"),
+                                tr("Tip"),
+                                tr("Important"),
+                                tr("Warning"),
+                                tr("Caution")};
+  for (int i = 1; i <= alertLabels.size(); ++i) {
+    int k = i % alertLabels.size();
+    if (!k) alerts->addSeparator();
+    QString id = "alert" + QString::number(k);
+    command(id, alertLabels[k], {}, alerts);
+    actions[id]->setCheckable(k != 0);
+  }
+  connect(alerts, &QMenu::aboutToShow, this, [this] {
+    AlertKind current = AlertKind::None;
+    for (const auto& a : MarkdownAlerts(session.text.body))
+      if (session.pos.start() >= a.source.a && session.pos.end() <= a.source.b)
+        current = a.kind;
+    for (int i = 1; i <= int(AlertKind::Caution); ++i)
+      actions["alert" + QString::number(i)]->setChecked(i == int(current));
+    actions["alert0"]->setEnabled(
+        current != AlertKind::None &&
+        !(visual->readOnly && focusWidget() == visual));
+  });
   command("code", tr("Code"));
   command("fence", tr("Code Block"));
   command("rule", tr("Horizontal Line"));
@@ -1056,20 +1100,35 @@ void Window::Insert(QString text, bool external) {
           SetLayout(EnsureMarkdown(layoutState));
         return;
       }
-    } else if (text == "\n")
-      text = "\n\n";
+    }
     if (external) text = visual->model.LiteralPaste(session.pos, text);
+    for (const auto& alert : visual->model.alerts) {
+      if (v.start() < alert.Visual().a || v.end() > alert.Visual().b) continue;
+      text.replace("\n", "\n> ");
+      if (alert.first == alert.last) {
+        int end = alert.source.b;
+        if (alert.body.a == end)
+          text.prepend("\n> ");
+        else if (session.text.body[end - 1] == '>')
+          text.prepend(' ');
+        Edit({end, end}, text);
+      } else {
+        Edit(session.pos, text);
+      }
+      return;
+    }
+    if (code_span == spans.cend() && text == "\n") text = "\n\n";
     // A single alphanumeric inside a plain word cannot create a Markdown
     // delimiter. Retain the shaped document and let Qt reflow the changed
     // block.
     auto& data = visual->model;
     int p = session.pos.b;
     auto& s = session.text.body;
-    if (!external && text.size() == 1 && text[0].isLetterOrNumber() &&
-        session.pos.a == p && p > 0 && p + 1 < s.size() &&
-        s[p - 1].isLetterOrNumber() && s[p].isLetterOrNumber() &&
-        !prefs.style.contents && !data.fallback && v.a == v.b &&
-        diagrams.isEmpty() && data.pendingDiagrams.isEmpty()) {
+    if (data.alerts.isEmpty() && !external && text.size() == 1 &&
+        text[0].isLetterOrNumber() && session.pos.a == p && p > 0 &&
+        p + 1 < s.size() && s[p - 1].isLetterOrNumber() &&
+        s[p].isLetterOrNumber() && !prefs.style.contents && !data.fallback &&
+        v.a == v.b && diagrams.isEmpty() && data.pendingDiagrams.isEmpty()) {
       auto span = std::find_if(
           data.spans.begin(), data.spans.end(), [&](const Span& x) {
             return x.direct && x.kind == "text" && x.source.a < p &&
@@ -1118,6 +1177,17 @@ void Window::Clipboard(int action) {
   if (visual->readOnly && focusWidget() == visual) {
     if (action == 1 && displayed == session.revision) {
       auto selection = visual->Selected();
+      for (const auto& a : visual->model.alerts) {
+        if (selection.start() != a.Visual().a ||
+            selection.end() != a.Visual().b)
+          continue;
+        auto text = session.text.body.mid(a.source.a, a.source.b - a.source.a);
+        auto* mime = new QMimeData;
+        mime->setData(mime_name, text.toUtf8());
+        mime->setText(text);
+        board->setMimeData(mime);
+        return;
+      }
       for (const auto& x : visual->model.spans) {
         if (x.kind != "diagram" || x.visual.a != selection.start() ||
             x.visual.b != selection.end())

@@ -248,6 +248,16 @@ void Window::Table(QString cmd) {
 }
 void Window::Format(QString cmd) {
   auto& source = session.text.body;
+  if (cmd.startsWith("alert")) {
+    auto revision = session.revision;
+    if (!ChangeAlert(session, AlertKind(cmd.mid(5).toInt())))
+      Error(
+          tr("Select complete paragraphs or a single top-level quote. "
+             "Edit protected content or ambiguous boundaries in Markdown."));
+    else if (session.revision != revision)
+      Show();
+    return;
+  }
   if (VisualEditable(layoutState) &&
       !visual->model.Editable(visual->Selected()) && cmd != "toggle") {
     if (Confirm(tr(

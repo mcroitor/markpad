@@ -53,7 +53,21 @@ struct Formula {
   bool compact = false;
   int errorPosition = -1;
 };
+enum class AlertKind { None, Note, Tip, Important, Warning, Caution };
+struct Alert {
+  AlertKind kind = AlertKind::None;
+  Selection source, markerLine, token, body;
+  QTextBlock first, last;
+  Selection Visual() const {
+    return {first.position(), last.position() + last.length() - 1};
+  }
+};
+QString AlertTitle(AlertKind kind);
+QColor AlertColor(AlertKind kind, bool dark);
+QList<Alert> MarkdownAlerts(const QString& source);
+bool ChangeAlert(Session& session, AlertKind kind);
 struct Rendered {
+  QList<Alert> alerts;
   struct DiagramIssue {
     Selection source;
     QString message;
@@ -97,6 +111,7 @@ struct Input {
   bool paper = false, darkCode = false;
   bool mermaid = false;
   Diagrams diagrams{};
+  bool monochrome = false;
 };
 QList<listing::Fence> CodeFences(const QString& source,
                                  const listing::Config& config,
@@ -136,5 +151,7 @@ QString EscapeMarkdown(QString text);
 QString PageBreakEdit(const QString& source, Selection sel);
 void DrawPageFurniture(QPainter& painter, const Style& style,
                        const QRectF& content, int page);
+void DrawAlerts(QPainter& painter, QTextDocument& doc, QRectF clip,
+                bool mono = false);
 void DrawPage(QPainter& painter, QTextDocument& doc, const Style& style,
               int page);
