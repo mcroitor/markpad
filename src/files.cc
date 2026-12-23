@@ -1,7 +1,9 @@
 #include <QAbstractTextDocumentLayout>
 #include <QAction>
 #include <QApplication>
+#include <QClipboard>
 #include <QCloseEvent>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QFutureWatcher>
@@ -10,6 +12,7 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QPdfWriter>
+#include <QPlainTextEdit>
 #include <QPrintDialog>
 #include <QPrinter>
 #include <QProgressDialog>
@@ -17,6 +20,7 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QVBoxLayout>
 #include <QtConcurrentRun>
 
 #include "editor.h"
@@ -142,12 +146,165 @@ void Window::UpdateRecent(QString path) {
     item->setText(QDir::toNativeSeparators(paths[i]).replace("&", "&&"));
   }
 }
+bool Window::WordReport(QString confirm) {
+  QDialog box(this);
+  box.setObjectName("wordReport");
+  box.setWindowTitle(tr("Word conversion report"));
+  auto* layout = new QVBoxLayout(&box);
+  auto* text = new QPlainTextEdit(wordReport, &box);
+  text->setReadOnly(true);
+  layout->addWidget(text);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &box);
+  layout->addWidget(buttons);
+  if (!confirm.isEmpty()) {
+    auto* accept = buttons->addButton(confirm, QDialogButtonBox::AcceptRole);
+    accept->setObjectName("confirmWord");
+  }
+  auto* copy =
+      buttons->addButton(tr("Copy report"), QDialogButtonBox::ActionRole);
+  connect(copy, &QPushButton::clicked, this,
+          [this] { QApplication::clipboard()->setText(wordReport); });
+  connect(buttons, &QDialogButtonBox::accepted, &box, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &box, &QDialog::reject);
+  box.resize(720, 420);
+  return box.exec() == QDialog::Accepted;
+}
+namespace {
+template <class Work>
+docx::Result RunWord(QWidget* parent, Work work) {
+  auto cancel = std::make_shared<std::atomic_bool>(false);
+  QProgressDialog progress(QObject::tr("Preparing Word document…"),
+                           QObject::tr("Cancel"), 0, 0, parent);
+  progress.setWindowModality(Qt::ApplicationModal);
+  progress.setMinimumDuration(300);
+  QEventLoop loop;
+  QFutureWatcher<docx::Result> watcher;
+  QObject::connect(&watcher, &QFutureWatcherBase::finished, &loop,
+                   &QEventLoop::quit);
+  QObject::connect(&progress, &QProgressDialog::canceled, &loop,
+                   [cancel] { cancel->store(true); });
+  watcher.setFuture(QtConcurrent::run([work, cancel] {
+    try {
+      return work(cancel);
+    } catch (...) {
+      docx::Result failed;
+      failed.error = "Word conversion failed";
+      return failed;
+    }
+  }));
+  progress.setValue(0);
+  loop.exec();
+  auto result = watcher.result();
+  if (cancel->load()) result.error = "Cancelled";
+  return result;
+}
+}  // namespace
+void Window::Word(bool importing, QString file) {
+  auto filter = tr("Word Document (*.docx)");
+  auto folder = store.value("folder").toString();
+  if (file.isEmpty()) {
+    if (importing)
+      file = QFileDialog::getOpenFileName(this, tr("Import"), folder, filter);
+    else
+      file = QFileDialog::getSaveFileName(this, tr("Export"), folder, filter);
+  }
+  if (file.isEmpty()) return;
+  if (!importing && QFileInfo(file).suffix().isEmpty()) {
+    file += ".docx";
+    if (QFileInfo::exists(file) && !Confirm(tr("Replace %1?").arg(file)))
+      return;
+  }
+  if (!file.endsWith(".docx", Qt::CaseInsensitive) ||
+      (!importing &&
+       (SameFile(file, session.path) || SameFile(file, session.recovery) ||
+        SameFile(file, session.importedFrom)))) {
+    Error(tr("Choose a separate .docx file."));
+    return;
+  }
+  for (;;) {
+    auto before = session.Snapshot();
+    auto input = OutputSnapshot();
+    auto plan = RunWord(this, [=](Cancellation cancel) {
+      return importing ? ImportWord(file, cancel) : ExportWord(input, cancel);
+    });
+    if (!plan.error.isEmpty()) {
+      if (plan.error != "Cancelled") Error(plan.error);
+      return;
+    }
+    bool empty = importing && plan.markdown.isEmpty();
+    wordReport = file + "\n" +
+                 tr("Headings: %1   Paragraphs: %2   Tables: %3   Images: %4")
+                     .arg(plan.headings)
+                     .arg(plan.paragraphs)
+                     .arg(plan.tables)
+                     .arg(plan.pictures);
+    if (empty) wordReport += "\n" + tr("No supported content to import.");
+    for (bool skipped : {true, false}) {
+      QStringList lines;
+      for (auto& i : plan.issues)
+        if (i.skipped == skipped)
+          lines << QString("%1 · %2 · %3 → %4 (×%5)")
+                       .arg(i.code, i.location, i.reason, i.action)
+                       .arg(i.count);
+      if (!lines.empty())
+        wordReport += "\n\n" +
+                      (skipped ? tr("Skipped content")
+                               : tr("Simplified content and formatting")) +
+                      "\n" + lines.join('\n');
+    }
+    actions["docxReport"]->setEnabled(true);
+    if (importing || !plan.issues.empty()) {
+      auto confirm =
+          importing ? (plan.issues.empty() ? tr("Import")
+                                           : tr("Import supported elements"))
+                    : tr("Export with these changes");
+      if (!WordReport(empty ? QString() : confirm) || empty) return;
+    }
+    auto changed = [&] {
+      return session.revision != before.revision ||
+             session.Snapshot().session != before.session;
+    };
+    if (changed()) continue;
+    if (importing) {
+      if (docx::Fingerprint(file) != plan.fingerprint) continue;
+      if (!Abandon()) return;
+      if (docx::Fingerprint(file) != plan.fingerprint) continue;
+      session.DiscardBackup();
+      Remember();
+      session.Import(file, plan.markdown, plan.images);
+      counted = ~quint64(0);
+      ResetFind();
+      allowed.clear();
+      Show();
+    } else {
+      QProgressDialog progress(tr("Writing Word document…"), tr("Cancel"), 0,
+                               100, this);
+      progress.setWindowModality(Qt::ApplicationModal);
+      auto error = WriteWordCopy(file, plan.archive, [&](int percent) {
+        progress.setValue(percent);
+        return !progress.wasCanceled() && !changed();
+      });
+      if (!error.isEmpty()) {
+        if (progress.wasCanceled()) return;
+        if (changed()) continue;
+        Error(error);
+        return;
+      }
+      statusBar()->showMessage(tr("Exported %1").arg(file), 5000);
+    }
+    return;
+  }
+}
 void Window::File(bool create, QString file) {
   if (!create && file.isEmpty()) {
     file = QFileDialog::getOpenFileName(
         this, tr("Open"), store.value("folder").toString(),
         tr("Markdown (*.md *.markdown);;All files (*)"));
     if (file.isEmpty()) return;
+  }
+  if (!create && file.endsWith(".docx", Qt::CaseInsensitive)) {
+    Word(true, file);
+    return;
   }
   Session fresh;
   if (!create) {
@@ -180,10 +337,14 @@ bool Window::Save(bool as) {
   QString path = session.path;
   bool bom = session.bom;
   if (path.isEmpty() || as) {
-    path = QFileDialog::getSaveFileName(
-        this, tr("Save As"),
-        path.isEmpty() ? store.value("folder").toString() : path,
-        tr("Markdown (*.md)"));
+    auto suggestion = store.value("folder").toString();
+    if (!session.importedFrom.isEmpty()) {
+      QFileInfo src(session.importedFrom);
+      suggestion = src.dir().filePath(src.completeBaseName() + ".md");
+    }
+    path = QFileDialog::getSaveFileName(this, tr("Save As"),
+                                        path.isEmpty() ? suggestion : path,
+                                        tr("Markdown (*.md)"));
     if (path.isEmpty()) return false;
     bool ok = false;
     auto with = tr("UTF-8 with BOM");
@@ -192,7 +353,7 @@ bool Window::Save(bool as) {
                                         bom ? 1 : 0, false, &ok);
     if (!ok) return false;
     bom = choice == with;
-    if (session.text.body.contains("![") &&
+    if (session.assets.isEmpty() && session.text.body.contains("![") &&
         (session.path.isEmpty() ||
          QFileInfo(path).dir() != QFileInfo(session.path).dir()) &&
         !Confirm(tr("Relative image paths may resolve differently in this "
@@ -219,7 +380,7 @@ bool Window::Save(bool as) {
       Error(err);
       return false;
     }
-    Show(false);
+    Show(session.text.body != before.text.body);
   }
   UpdateRecent(session.path);
   Remember();

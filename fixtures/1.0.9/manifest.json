@@ -1,0 +1,95 @@
+[
+  {
+    "name": "basic",
+    "status": "ok",
+    "codes": [],
+    "excluded": []
+  },
+  {
+    "name": "horizontal",
+    "status": "partial",
+    "codes": [
+      "I-TBL-MERGE"
+    ],
+    "excluded": [
+      "Графы",
+      "Поиск",
+      "Практика"
+    ]
+  },
+  {
+    "name": "vertical",
+    "status": "partial",
+    "codes": [
+      "I-TBL-MERGE"
+    ],
+    "excluded": [
+      "Графы",
+      "Поиск",
+      "Практика"
+    ]
+  },
+  {
+    "name": "nested",
+    "status": "partial",
+    "codes": [
+      "I-TBL-NESTED"
+    ],
+    "excluded": [
+      "Графы",
+      "Поиск",
+      "Практика"
+    ]
+  },
+  {
+    "name": "multiline",
+    "status": "partial",
+    "codes": [
+      "I-TBL-CONTENT"
+    ],
+    "excluded": [
+      "Графы",
+      "Поиск",
+      "Практика"
+    ]
+  },
+  {
+    "name": "only-complex",
+    "status": "empty",
+    "codes": [
+      "I-TBL-MERGE"
+    ],
+    "excluded": [
+      "Группа",
+      "Вторник"
+    ]
+  },
+  {
+    "name": "literal",
+    "status": "ok",
+    "codes": [],
+    "excluded": []
+  },
+  {
+    "name": "style",
+    "status": "partial",
+    "codes": [
+      "I-STYLE"
+    ],
+    "excluded": []
+  },
+  {
+    "name": "assumed-header",
+    "status": "partial",
+    "codes": [
+      "I-TBL-HEADER"
+    ],
+    "excluded": []
+  },
+  {
+    "name": "image",
+    "status": "ok",
+    "codes": [],
+    "excluded": []
+  }
+]

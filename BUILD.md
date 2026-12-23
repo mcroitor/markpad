@@ -1,5 +1,13 @@
 # Markpad · Сборка из исходников
 
+Для `markpad-docx` установите libzip с заголовками и конфигурацией CMake:
+`pacman -S mingw-w64-ucrt-x86_64-libzip` (MSYS2 UCRT64, проверена 1.12.1)
+или `sudo apt install libzip-dev` (Ubuntu 26.04, проверена 1.11.4).
+Лицензия libzip — BSD-3-Clause. Для чтения и записи XML используется Qt Core.
+Устанавливайте `markpad-docx.dll` рядом с программой в Windows и
+`libmarkpad-docx.so` в `lib/markpad` в Linux. Установка через CMake учитывает
+эти пути. Word и LibreOffice нужны только для проверки совместимости.
+
 Перед конфигурацией подготовьте Merman Standard 0.13.1 для x86-64.
 `tools/merman.py` использует `curl` и `tar`, сверяет SHA-256 официального
 архива и распаковывает SDK в `.work/merman-win` или `.work/merman-linux`.

@@ -59,6 +59,70 @@ void Run(Window& window, QString id) {
     action(id)->trigger();
   }
 }
+void WordWorkflow(QDir dir) {
+  QSettings().clear();
+  Window w;
+  w.show();
+  w.Start(dir.filePath("export.md"));
+  auto before = w.Document().Snapshot();
+  auto open = [&](QString name, bool accept, bool empty) {
+    QTimer timer;
+    bool seen = false;
+    QObject::connect(&timer, &QTimer::timeout, &w, [&] {
+      auto* box = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+      if (!box || box->objectName() != "wordReport") return;
+      seen = true;
+      auto* button = box->findChild<QPushButton*>("confirmWord");
+      Check(bool(button) != empty, "Word confirmation availability");
+      if (accept)
+        button->click();
+      else
+        box->reject();
+    });
+    timer.start(20);
+    w.Start(dir.filePath(name + ".docx"));
+    Check(seen, "Word report");
+  };
+  open("only-complex", false, true);
+  open("horizontal", false, false);
+  Check(w.Document().Snapshot().session == before.session &&
+            w.Document().revision == before.revision &&
+            w.Document().text.body == before.text.body,
+        "cancel keeps active document");
+  open("image", true, false);
+  Check(w.Document().Dirty() && !w.Document().CanUndo() &&
+            w.Document().path.isEmpty() && w.Document().assets.size() == 1 &&
+            w.windowTitle().contains("image.md"),
+        "new imported session");
+  auto in = w.OutputSnapshot(true);
+  auto output = RenderOutput(in);
+  Check(output.html.contains("data:image/png") && ExportWord(in).pictures == 1,
+        "temporary resource output");
+  Run(w, "mode0");
+  auto* source = w.findChild<QPlainTextEdit*>("source");
+  source->moveCursor(QTextCursor::End);
+  source->insertPlainText("\nUnsaved change\n");
+  QTemporaryDir tmp;
+  for (QString mode : {"mode0", "mode1", "mode2", "MC", "MP"}) {
+    if (mode.startsWith("mode"))
+      Run(w, mode);
+    else {
+      Run(w, "mode0");
+      w.findChild<QAction*>(mode == "MC" ? "mode1" : "mode2")->trigger();
+    }
+    QApplication::processEvents();
+    auto state = w.Document().Snapshot();
+    auto path = tmp.filePath(mode + ".docx");
+    auto doc = ExportWord(w.OutputSnapshot());
+    Check(doc.error.isEmpty() && AtomicWrite(path, doc.archive).isEmpty() &&
+              ImportWord(path).markdown.contains("Unsaved change") &&
+              w.Document().revision == state.revision && w.Document().Dirty() &&
+              w.Document().pos.a == state.pos.a &&
+              w.Document().pos.b == state.pos.b,
+          "Word snapshot in each mode");
+  }
+  QSettings().clear();
+}
 void AlertWorkflow(QDir dir, QDir temp) {
   QSettings().clear();
   const auto operations =
@@ -721,6 +785,7 @@ int main(int argc, char** argv) {
   QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
   QDir fixtures(argv[1]);
   qInfo() << qVersion() << app.platformName();
+  WordWorkflow(fixtures.filePath("1.0.9"));
   AlertWorkflow(fixtures.filePath("1.0.8"), dir.path());
   SplitChecks(fixtures, dir.path());
   Release107(fixtures, dir.path());

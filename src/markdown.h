@@ -10,6 +10,7 @@
 #include <memory>
 
 #include "diagrams.h"
+#include "docx/docx.h"
 #include "highlights.h"
 #include "session.h"
 
@@ -112,7 +113,10 @@ struct Input {
   bool mermaid = false;
   Diagrams diagrams{};
   bool monochrome = false;
+  docx::Parts assets{};
 };
+docx::Result ExportWord(Input input, Cancellation cancel = {});
+docx::Result ImportWord(QString file, Cancellation cancel = {});
 QList<listing::Fence> CodeFences(const QString& source,
                                  const listing::Config& config,
                                  QList<Formula>& formulas);

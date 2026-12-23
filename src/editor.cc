@@ -404,6 +404,11 @@ void Window::Setup() {
   Add(
       file, "open", tr("Open"), QKeySequence::Open, [this] { File(false); },
       true);
+  Add(file, "importDocx", tr("Import Word Document (.docx)…"), {},
+      [this] { Word(true); });
+  Add(file, "docxReport", tr("Last Word conversion report…"), {}, [this] {
+    WordReport();
+  })->setEnabled(false);
   recent = file->addMenu(tr("Recent…"));
   recent->setObjectName("recent");
   for (int i = 0; i < recentLimit; ++i) {
@@ -422,6 +427,7 @@ void Window::Setup() {
   auto* out = file->addMenu(tr("Export"));
   Add(out, "pdf", tr("PDF…"), {}, [this] { Output("pdf"); });
   Add(out, "html", tr("HTML…"), {}, [this] { Output("html"); });
+  Add(out, "docx", tr("Word Document (.docx)…"), {}, [this] { Word(false); });
   Add(file, "print", tr("Print…"), QKeySequence::Print,
       [this] { Output("print"); });
   Add(file, "exit", tr("Exit"), QKeySequence("Ctrl+Q"), [this] { close(); });
@@ -711,9 +717,12 @@ void Window::RefreshOutline() {
 
 void Window::Update() {
   if (!find_bar->isHidden()) UpdateMatches();
-  setWindowTitle((session.path.isEmpty() ? tr("Untitled")
-                                         : QFileInfo(session.path).fileName()) +
-                 (session.Dirty() ? " *" : "") + " — Markpad");
+  auto title = session.importedFrom.isEmpty()
+                   ? tr("Untitled")
+                   : QFileInfo(session.importedFrom).completeBaseName() + ".md";
+  setWindowTitle(
+      (session.path.isEmpty() ? title : QFileInfo(session.path).fileName()) +
+      (session.Dirty() ? " *" : "") + " — Markpad");
   actions["undo"]->setEnabled(session.CanUndo());
   actions["redo"]->setEnabled(session.CanRedo());
   UpdateCommands();
@@ -751,6 +760,7 @@ void Window::Update() {
 }
 Input Window::Snapshot(bool paged) const {
   Input input{session.text.body, session.path, prefs.style, allowed};
+  input.assets = session.assets;
   input.mermaid = prefs.mermaid;
   input.diagrams = diagrams;
   input.darkCode =
@@ -1045,7 +1055,9 @@ bool Window::ApplyFormatting(QString path, bool bom) {
     Error(error);
     return false;
   }
-  if (!plan.edits.isEmpty()) {
+  if (session.text.body != plan.candidate.text.body)
+    Show();
+  else if (!plan.edits.isEmpty()) {
     Show();
     QScopedValueRollback guard(scrolling, true);
     if (SourceVisible(layoutState)) {
