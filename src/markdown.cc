@@ -28,7 +28,49 @@
 #include "format.h"
 
 using Node = cmark_node;
+QString AlertTitle(AlertKind kind) {
+  static const QString names[]{"",          "Note",    "Tip",
+                               "Important", "Warning", "Caution"};
+  return names[int(kind)];
+}
+QColor AlertColor(AlertKind kind, bool dark) {
+  static const char* light[]{"",        "#145da8", "#137339",
+                             "#7141ad", "#885500", "#b32431"};
+  static const char* night[]{"",        "#94caff", "#7be398",
+                             "#d3afff", "#ffce76", "#ff989d"};
+  return QColor((dark ? night : light)[int(kind)]);
+}
 namespace {
+constexpr double alertBar = 2.5, alertInset = alertBar + 8;
+QString AlertIcon(AlertKind kind, QString ink) {
+  static const char* paths[]{
+      "",
+      "M10 1a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M10 5v.5 M9 9h1v5 M8 14h4",
+      "M7 14C7 11 4 11 4 7a6 6 0 1 1 12 0c0 4-3 4-3 7z M8 17h4 M9 19h2",
+      "M2 2h16v13h-7l-5 4v-4H2z M10 5v4 M10 12v.2",
+      "M10 1L19 18H1z M10 7v4 M10 14v.3",
+      "M6 1h8l5 5v8l-5 5H6l-5-5V6z M6 10h8"};
+  return QString(
+             "<svg xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\" "
+             "viewBox=\"0 0 20 20\" width=\"20\" height=\"20\"><path "
+             "fill=\"none\" stroke=\"%1\" stroke-width=\"1.7\" "
+             "stroke-linejoin=\"round\" stroke-linecap=\"round\" "
+             "d=\"%2\"/></svg>")
+      .arg(ink, paths[int(kind)]);
+}
+QString AlertStyles() {
+  QString css =
+      "<style>.markdown-alert{border-left:2.5pt solid var(--ink);"
+      "padding-left:8pt;margin:1em 0}.markdown-alert-title{font-weight:bold;"
+      "color:var(--ink)}.markdown-alert-title svg{height:1em;width:1em;"
+      "vertical-align:-.14em;margin-right:.4em}";
+  for (int i = 1; i <= int(AlertKind::Caution); ++i)
+    css += ".markdown-alert-" + AlertTitle(AlertKind(i)).toLower() +
+           "{--ink:" + AlertColor(AlertKind(i), false).name() + "}";
+  return css +
+         "@media print{.markdown-alert{--ink:black}.markdown-alert-title"
+         "{break-after:avoid}}</style>";
+}
 // Qt's image layout ignores baselineOffset. AlignBaseline reserves the
 // format font's (integer) descent. Reserve at least the ink below the
 // math baseline and paint only the exact, unrounded formula rectangle.
@@ -377,6 +419,7 @@ class ParsedSource {
     std::lock_guard guard(parser_mutex);
     QList<Formula> formulas;
     auto root = Parse(formulas);
+    HideMarkers(root.get());
     QList<OutlineEntry> result;
     int last_link = 0;
     std::unique_ptr<cmark_iter, decltype(&cmark_iter_free)> it(
@@ -423,12 +466,89 @@ class ParsedSource {
     return result;
   }
 
+  Selection Lines(Node* node) const {
+    int first = cmark_node_get_start_line(node) - 1;
+    int after = cmark_node_get_end_line(node);
+    return {offsets[starts[first]],
+            after < starts.size() ? offsets[starts[after]] - 1 : int(s.size())};
+  }
+  Alert Classify(Node* node) const {
+    Alert a;
+    if (cmark_node_get_type(node) != CMARK_NODE_BLOCK_QUOTE ||
+        cmark_node_get_type(cmark_node_parent(node)) != CMARK_NODE_DOCUMENT)
+      return a;
+    a.source = Lines(node);
+    int start = a.source.a;
+    int end = s.indexOf('\n', start);
+    if (end < 0) end = s.size();
+    static const QRegularExpression marker(
+        R"(^ {0,3}> {0,4}(\[!([A-Za-z]+)\])[ \t]*$)");
+    auto match = marker.matchView(QStringView(s).mid(start, end - start));
+    if (!match.hasMatch()) return a;
+    for (int i = 1; i <= int(AlertKind::Caution); ++i) {
+      if (match.capturedView(2).compare(AlertTitle(AlertKind(i)),
+                                        Qt::CaseInsensitive) != 0)
+        continue;
+      a.kind = AlertKind(i);
+      a.token = {start + int(match.capturedStart(1)),
+                 start + int(match.capturedEnd(1))};
+      a.markerLine = {start, end + (end < s.size())};
+      a.body = {qMin(a.markerLine.b, a.source.b), a.source.b};
+      break;
+    }
+    return a;
+  }
+  // Remove just the marker and its break in the presentation tree. This
+  // preserves reference definitions, masked math and original coordinates.
+  void HideMarkers(Node* root) const {
+    if (!s.contains("[!")) return;
+    for (auto* node = cmark_node_first_child(root); node;
+         node = cmark_node_next(node)) {
+      if (Classify(node).kind == AlertKind::None) continue;
+      auto* paragraph = cmark_node_first_child(node);
+      if (!paragraph ||
+          cmark_node_get_start_line(paragraph) !=
+              cmark_node_get_start_line(node) ||
+          (Kind(paragraph) != "paragraph" && Kind(paragraph) != "heading"))
+        continue;
+      while (auto* child = cmark_node_first_child(paragraph)) {
+        bool stop = Kind(child) == "softbreak" || Kind(child) == "linebreak";
+        if (!stop &&
+            cmark_node_get_start_line(child) > cmark_node_get_start_line(node))
+          break;
+        cmark_node_free(child);
+        if (stop) break;
+      }
+      if (!cmark_node_first_child(paragraph)) cmark_node_free(paragraph);
+    }
+  }
+
  protected:
   const QString& s;
   QByteArray utf;
   QList<int> starts, offsets;
+
+ public:
   Selection Range(Node* node) const {
+    // cmark uses the opening paragraph's byte column for continuation
+    // lines, even if their quote prefix is shorter, longer, or absent.
+    auto* para = cmark_node_parent(node);
+    while (para && CMARK_NODE_TYPE_INLINE ==
+                       (cmark_node_get_type(para) & CMARK_NODE_TYPE_MASK))
+      para = cmark_node_parent(para);
     auto at = [&](int line, int column) {
+      if (para && cmark_node_get_type(para) == CMARK_NODE_PARAGRAPH &&
+          line > cmark_node_get_start_line(para) && line <= starts.size()) {
+        auto* parent = cmark_node_parent(para);
+        if (parent && cmark_node_get_type(parent) == CMARK_NODE_BLOCK_QUOTE &&
+            Classify(parent).kind != AlertKind::None) {
+          int begin = starts[line - 1], p = begin;
+          while (p < utf.size() && utf[p] == ' ') ++p;
+          if (p < utf.size() && utf[p] == '>') ++p;
+          while (p < utf.size() && utf[p] == ' ') ++p;
+          column += p - begin - (cmark_node_get_start_column(para) - 1);
+        }
+      }
       int b = starts.value(line - 1, 0) + qMax(0, column);
       return offsets.value(b, s.size());
     };
@@ -732,6 +852,7 @@ class Builder : private ParsedSource {
     auto* layout = doc.documentLayout();
     layout->registerHandler(mathObject, new MathObject(layout));
     doc.setUndoRedoEnabled(false);
+    if (in.monochrome) doc.setProperty("monochrome", true);
     doc.setDocumentMargin(0);
     doc.setDefaultFont(Pixels(in.style.fonts[0]));
     doc.setUseDesignMetrics(true);
@@ -744,12 +865,15 @@ class Builder : private ParsedSource {
   Rendered Run() {
     std::lock_guard guard(parser_mutex);
     auto root = Parse(result.formulas);
+    HideMarkers(root.get());
     // Page destinations and headings must come from the same final tree.
     if (in.style.contents && !in.width) Index(root.get());
     result.html =
         "<!doctype html><html lang=\"en\"><head><meta "
         "charset=\"utf-8\"><title>Markpad</title></head><body>";
     Children(root.get(), {});
+    if (!result.alerts.isEmpty())
+      result.html.insert(result.html.indexOf("</head>"), AlertStyles());
     result.html += "</body></html>";
     Finalize();
     return std::move(result);
@@ -760,6 +884,7 @@ class Builder : private ParsedSource {
   Rendered result;
   QTextCursor cur;
   bool first = true, pending_break = false;
+  bool inAlert = false;
   int depth = 0, quote = 0;
   QString prefix;
   bool engineReported = false;
@@ -772,7 +897,8 @@ class Builder : private ParsedSource {
     bf.setHeadingLevel(level);
     bf.setAlignment(center ? Qt::AlignHCenter : in.style.alignment);
     bf.setBottomMargin(in.style.spacing);
-    bf.setLeftMargin(quote * 18 + qMax(0, depth - 1) * 16);
+    bf.setLeftMargin(quote * 18 + qMax(0, depth - 1) * 16 +
+                     (inAlert ? alertInset : 0));
     bf.setTextIndent(center ? 0 : in.style.indent);
     bf.setLineHeight(center ? 100 : in.style.leading,
                      QTextBlockFormat::ProportionalHeight);
@@ -807,6 +933,8 @@ class Builder : private ParsedSource {
   }
   void Finalize() {
     auto& doc = *result.doc;
+    if (!result.alerts.isEmpty())
+      doc.setProperty("alerts", QVariant::fromValue(result.alerts));
     // Qt collapses adjacent paragraph margins and ignores the two outer ones.
     const int pad = in.style.codePadding;
     if (pad && !result.codeBlocks.isEmpty()) {
@@ -859,6 +987,31 @@ class Builder : private ParsedSource {
             changed = true;
           }
         }
+        for (const auto& a : result.alerts) {
+          if (a.first == a.last) continue;
+          auto top = [&](QTextBlock block) {
+            auto box = layout->blockBoundingRect(block);
+            return box.top() + (block.layout()->lineCount()
+                                    ? block.layout()->lineAt(0).y()
+                                    : 0.);
+          };
+          double height = doc.pageSize().height();
+          if (int(top(a.first) / height) == int(top(a.first.next()) / height))
+            continue;
+          QTextCursor c(a.first);
+          auto format = c.blockFormat();
+          if (!a.first.previous().isValid() ||
+              format.pageBreakPolicy().testFlag(
+                  QTextFormat::PageBreak_AlwaysBefore)) {
+            result.error = QCoreApplication::translate(
+                "Markdown",
+                "The alert title and first line do not fit on a page.");
+            return;
+          }
+          format.setPageBreakPolicy(QTextFormat::PageBreak_AlwaysBefore);
+          c.setBlockFormat(format);
+          changed = true;
+        }
         for (int i = 0; i < qMin(toc.size(), heads.size()); ++i) {
           int page = 1 + int(layout->blockBoundingRect(heads[i]).top() /
                              doc.pageSize().height());
@@ -897,6 +1050,13 @@ class Builder : private ParsedSource {
   void TextRun(QString text, Selection r, QTextCharFormat fmt,
                QString kind = "text") {
     if (text.isEmpty()) return;
+    if (inAlert && kind == "text" && r.b - r.a > text.size() &&
+        QStringView(s).mid(r.a, text.size()) == text &&
+        QStringView(s)
+            .mid(r.a + text.size(), r.b - r.a - text.size())
+            .trimmed()
+            .isEmpty())
+      r.b = r.a + text.size();
     int pos = cur.position();
     // A page break applies only to the first line of a multiline literal.
     auto block = cur.blockFormat();
@@ -927,7 +1087,9 @@ class Builder : private ParsedSource {
     QTextImageFormat format;
     format.setName(name);
     format.setToolTip(alt);
-    factor = qMin(factor, doc.pageSize().width() / image.width());
+    factor = qMin(factor, qMax(1., doc.pageSize().width() -
+                                       cur.blockFormat().leftMargin()) /
+                              image.width());
     if (!in.width)
       factor = qMin(factor, (doc.pageSize().height() - (display ? 0 : 12)) /
                                 image.height());
@@ -1052,6 +1214,7 @@ class Builder : private ParsedSource {
     tf.setCellSpacing(0);
     tf.setBorderCollapse(true);
     tf.setWidth(QTextLength(QTextLength::PercentageLength, 100));
+    if (inAlert) tf.setLeftMargin(alertInset);
     auto* table = cur.insertTable(rows, cols, tf);
     int row = 0;
     result.html += "<table>";
@@ -1115,6 +1278,32 @@ class Builder : private ParsedSource {
         cur.setBlockFormat(format);
       }
     }
+  }
+  void AlertBlock(Node* node, Alert a, QTextCharFormat fmt) {
+    inAlert = true;
+    Block();
+    auto bf = cur.blockFormat();
+    bf.setTextIndent(0);
+    bf.setAlignment(Qt::AlignLeft);
+    bf.setLeftMargin(alertInset + result.doc->defaultFont().pixelSize() * 1.4);
+    cur.setBlockFormat(bf);
+    a.first = cur.block();
+    auto title = AlertTitle(a.kind);
+    QTextCharFormat label;
+    label.setFontWeight(QFont::Bold);
+    label.setForeground(in.monochrome ? QColor(Qt::black)
+                                      : AlertColor(a.kind, false));
+    int pos = cur.position();
+    cur.insertText(title, label);
+    result.spans.append({a.token, {pos, cur.position()}, "alert"});
+    result.html += "<div class=\"markdown-alert markdown-alert-" +
+                   title.toLower() + "\"><p class=\"markdown-alert-title\">" +
+                   AlertIcon(a.kind, "currentColor") + title + "</p>";
+    Children(node, fmt);
+    result.html += "</div>";
+    a.last = cur.block();
+    result.alerts.append(a);
+    inAlert = false;
   }
   void Visit(Node* n, QString kind, Selection r, QTextCharFormat fmt) {
     QString tag;
@@ -1330,7 +1519,8 @@ class Builder : private ParsedSource {
       auto url = SafeUrl(QString::fromUtf8(cmark_node_get_url(n)));
       if (!url.isEmpty()) {
         result.html += "<a href=\"" + url + "\">";
-        fmt.setForeground(QColor("#16599e"));
+        fmt.setForeground(in.monochrome ? QColor(Qt::black)
+                                        : QColor("#16599e"));
         fmt.setFontUnderline(true);
       }
       Children(n, fmt);
@@ -1346,6 +1536,12 @@ class Builder : private ParsedSource {
       fmt.setFontStrikeOut(true);
       tag = "del";
     } else if (kind == "block_quote") {
+      auto a = Classify(n);
+      if (a.kind != AlertKind::None) {
+        result.elements.last().source = a.source;
+        AlertBlock(n, a, fmt);
+        return;
+      }
       ++quote;
       fmt.setFontItalic(true);
       tag = "blockquote";
@@ -1365,6 +1561,124 @@ class Builder : private ParsedSource {
 }  // namespace
 
 #include "markdown.moc"
+
+QList<Alert> MarkdownAlerts(const QString& source) {
+  QList<Alert> alerts;
+  if (!source.contains("[!")) return alerts;
+  std::lock_guard guard(parser_mutex);
+  ParsedSource parsed(source);
+  QList<Formula> formulas;
+  auto root = parsed.Parse(formulas);
+  for (auto* n = cmark_node_first_child(root.get()); n;
+       n = cmark_node_next(n)) {
+    auto alert = parsed.Classify(n);
+    if (alert.kind != AlertKind::None) alerts.append(alert);
+  }
+  return alerts;
+}
+
+bool ChangeAlert(Session& session, AlertKind kind) {
+  std::lock_guard guard(parser_mutex);
+  const auto& s = session.text.body;
+  ParsedSource parsed(s);
+  QList<Formula> math;
+  auto root = parsed.Parse(math);
+  int a = session.pos.start(), b = session.pos.end();
+  const bool caret = a == b;
+  Node* first = nullptr;
+  int gap = a;
+  for (auto* n = cmark_node_first_child(root.get()); n;
+       n = cmark_node_next(n)) {
+    auto r = parsed.Lines(n);
+    if (r.b < a || r.a > b) continue;
+    if (!caret &&
+        (r.a < a || r.b > b || !s.mid(gap, r.a - gap).trimmed().isEmpty()))
+      return false;
+    if (Kind(n) != "paragraph" && Kind(n) != "block_quote") return false;
+    if (first && (Kind(first) != "paragraph" || Kind(n) != "paragraph"))
+      return false;
+    if (!first) first = n;
+    gap = r.b;
+  }
+  if (!caret && (!first || parsed.Lines(first).a != a || gap != b))
+    return false;
+  if (caret && first) {
+    for (const auto& f : math)
+      if (a >= f.source.a && a < f.source.b) return false;
+    std::unique_ptr<cmark_iter, decltype(&cmark_iter_free)> it(
+        cmark_iter_new(first), cmark_iter_free);
+    while (cmark_iter_next(it.get()) != CMARK_EVENT_DONE) {
+      auto* n = cmark_iter_get_node(it.get());
+      auto type = Kind(n);
+      if (type != "table" && type != "code_block" && type != "code" &&
+          type != "html_block")
+        continue;
+      auto range = type == "code" ? parsed.Range(n) : parsed.Lines(n);
+      if (a >= range.a && a <= range.b) return false;
+    }
+    a = parsed.Lines(first).a;
+    b = parsed.Lines(first).b;
+  }
+  Alert old = first ? parsed.Classify(first) : Alert{};
+  if (kind == old.kind) return kind != AlertKind::None;
+  Selection edit{a, b}, next = session.pos;
+  const auto token = "[!" + AlertTitle(kind).toUpper() + "]";
+  const auto header = "> " + token + "\n";
+  QString replacement;
+  bool wrap = false;
+  if (old.kind != AlertKind::None) {
+    if (kind != AlertKind::None) {
+      edit = old.token;
+      replacement = token;
+    } else if (old.markerLine.b >= b) {
+      replacement = "> ";
+    } else {
+      edit = old.markerLine;
+    }
+  } else if (!first) {
+    if ((a && s[a - 1] != '\n') || (a < s.size() && s[a] != '\n')) return false;
+    replacement = header + "> ";
+  } else if (Kind(first) == "block_quote") {
+    edit.b = a;
+    replacement = header;
+  } else {
+    wrap = true;
+    replacement = header;
+    int at = a;
+    for (const auto& line : s.mid(a, b - a).split('\n')) {
+      if (at != a) replacement += '\n';
+      replacement += line.trimmed().isEmpty() ? ">" : "> ";
+      if (caret && session.pos.a >= at && session.pos.a <= at + line.size())
+        next.a = next.b = a + int(replacement.size()) + session.pos.a - at;
+      replacement += line;
+      at += line.size() + 1;
+    }
+  }
+  int delta = replacement.size() - (edit.b - edit.a);
+  // Require one exact replacement container. Lazy continuations can otherwise
+  // absorb neighbours, or a second marker can become the new header.
+  auto candidate = QString(s).replace(edit.a, edit.b - edit.a, replacement);
+  ParsedSource check(candidate);
+  QList<Formula> after;
+  auto tree = check.Parse(after);
+  for (auto* n = cmark_node_first_child(tree.get()); n;
+       n = cmark_node_next(n)) {
+    auto r = check.Lines(n);
+    if (r.a != a || r.b != b + delta || Kind(n) != "block_quote" ||
+        check.Classify(n).kind != kind)
+      continue;
+    if (!caret) {
+      next = next.a < next.b ? Selection{a, r.b} : Selection{r.b, a};
+    } else if (!wrap) {
+      int p = session.pos.a;
+      p = p >= edit.b ? p + delta : p < edit.a ? p : edit.a;
+      next = {p, p};
+    }
+    session.Edit(edit, replacement, next, wrap);
+    return true;
+  }
+  return false;
+}
 
 formatting::Structure formatting::Analyze(const QString& source) {
   std::lock_guard guard(parser_mutex);
@@ -1412,6 +1726,13 @@ formatting::Structure formatting::Analyze(const QString& source) {
                              cols);
     }
     if (cmark_node_parent(n) != root.get()) continue;
+    auto alert = parsed.Classify(n);
+    if (alert.kind != AlertKind::None) {
+      result.semantic += '\0';
+      result.semantic += AlertTitle(alert.kind).toUtf8();
+      result.semantic +=
+          source.mid(alert.source.a, alert.source.b - alert.source.a).toUtf8();
+    }
     bool simple = kind == "paragraph" || kind == "heading";
     for (auto* child = cmark_node_first_child(n); child && simple;
          child = cmark_node_next(child))
@@ -1522,6 +1843,12 @@ QList<Diagnostic> MarkdownDiagnostics(const QString& source) {
   return ParsedSource(source).Diagnostics();
 }
 int Rendered::ToView(int source) const {
+  for (const auto& a : alerts) {
+    if (source >= a.source.a && source < a.token.b) return a.first.position();
+    if (source == a.source.b) return a.Visual().b;
+    if (a.first == a.last && source >= a.token.b && source <= a.source.b)
+      return a.Visual().b;
+  }
   int last = 0, end = 0;
   for (auto& x : spans) {
     if (source < x.source.a)
@@ -1536,19 +1863,33 @@ int Rendered::ToView(int source) const {
   return last;
 }
 int Rendered::ToSource(int view, bool left) const {
-  int last = 0;
+  for (const auto& a : alerts) {
+    if (a.first == a.last && view == a.Visual().b) return a.source.b;
+    if (view >= a.first.position() &&
+        view < a.first.position() + a.first.length())
+      return a.token.a;
+  }
+  int last = 0, directEnd = -1;
   for (auto& x : spans) {
     if (view == x.visual.a && x.kind == "empty_cell") return x.source.a;
-    if (view < x.visual.a) return left ? last : x.source.a;
+    if (view < x.visual.a) return left || view == directEnd ? last : x.source.a;
     if (view < x.visual.b || (view == x.visual.b && left))
       return x.direct ? x.source.a + view - x.visual.a
                       : (view == x.visual.a ? x.source.a : x.source.b);
     last = x.source.b;
+    directEnd = x.direct ? x.visual.b : -1;
   }
   return last;
 }
 Selection Rendered::Range(Selection view) const {
   int a = ToSource(view.start()), b = ToSource(view.end(), true);
+  for (const auto& alert : alerts) {
+    auto v = alert.Visual();
+    if (view.start() <= v.a && view.end() >= v.b) {
+      if (view.start() == v.a) a = alert.source.a;
+      if (view.end() == v.b) b = alert.source.b;
+    }
+  }
   if (view.a == view.b) {
     for (auto& x : spans)
       if (x.visual.b == view.a && x.direct) {
@@ -1560,6 +1901,13 @@ Selection Rendered::Range(Selection view) const {
   return view.a <= view.b ? Selection{a, b} : Selection{b, a};
 }
 bool Rendered::Editable(Selection v) const {
+  for (const auto& a : alerts) {
+    auto region = a.Visual();
+    if (v.end() < region.a || v.start() > region.b) continue;
+    if (a.first == a.last && v.a == v.b && v.a == region.b) continue;
+    if (v.start() < a.first.position() + a.first.length() || v.end() > region.b)
+      return false;
+  }
   if (spans.isEmpty()) return doc->isEmpty();
   if (v.start() < spans.first().visual.a) return false;
   for (auto& x : spans) {
@@ -1730,6 +2078,31 @@ void DrawPageFurniture(QPainter& p, const Style& style, const QRectF& content,
   p.restore();
 }
 
+void DrawAlerts(QPainter& p, QTextDocument& doc, QRectF clip, bool mono) {
+  const auto alerts = doc.property("alerts").value<QList<Alert>>();
+  if (alerts.isEmpty()) return;
+  auto* layout = doc.documentLayout();
+  p.save();
+  p.setClipRect(clip, Qt::IntersectClip);
+  p.setRenderHint(QPainter::Antialiasing);
+  double em = doc.defaultFont().pixelSize();
+  for (const auto& a : alerts) {
+    auto start = layout->blockBoundingRect(a.first);
+    auto end = layout->blockBoundingRect(a.last);
+    auto line = a.first.layout()->lineAt(0);
+    double y = start.top() + line.y();
+    if (y > clip.bottom() || end.bottom() < clip.top()) continue;
+    QColor ink = mono ? Qt::black : AlertColor(a.kind, false);
+    p.fillRect(QRectF(0, y, alertBar, end.bottom() - y).intersected(clip), ink);
+    QRectF icon(alertInset, y + (line.height() - em) / 2, em, em);
+    if (icon.intersects(clip)) {
+      QSvgRenderer svg(AlertIcon(a.kind, ink.name()).toUtf8());
+      svg.render(&p, icon);
+    }
+  }
+  p.restore();
+}
+
 void DrawPage(QPainter& p, QTextDocument& doc, const Style& style, int page) {
   p.save();
   auto margins = style.page.paintRectPoints().topLeft();
@@ -1738,6 +2111,10 @@ void DrawPage(QPainter& p, QTextDocument& doc, const Style& style, int page) {
   auto bounds = QRectF(QPointF(0, y), doc.pageSize());
   DrawPageFurniture(p, style, bounds, page);
   p.setClipRect(bounds);
-  doc.drawContents(&p, bounds);
+  DrawAlerts(p, doc, bounds, doc.property("monochrome").toBool());
+  QAbstractTextDocumentLayout::PaintContext ctx;
+  ctx.clip = bounds;
+  ctx.palette.setColor(QPalette::Text, Qt::black);
+  doc.documentLayout()->draw(&p, ctx);
   p.restore();
 }

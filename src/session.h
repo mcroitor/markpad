@@ -66,7 +66,8 @@ class Session {
   PreparedText Snapshot() const { return {identity, revision, text, pos, bom}; }
   QString Commit(const PreparedText& prepared, QString file = {},
                  bool withBom = false);
-  void Edit(Selection range, QString replacement, Selection next);
+  void Edit(Selection range, QString replacement, Selection next,
+            bool prependLine = false);
   void Undo(bool redo = false);
   QString Backup(const QString& directory, bool fallback = false);
   QString Restore(const QString& file);

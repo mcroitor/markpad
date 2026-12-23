@@ -28,6 +28,120 @@ void Check(bool ok, QString name) {
   }
   qInfo() << "PASS" << name;
 }
+void AlertChecks(QDir dir) {
+  auto cases =
+      QJsonDocument::fromJson(Read(dir.filePath("manifest.json")))["cases"]
+          .toArray();
+  Check(cases.size() == 35, "alert fixtures");
+  for (QJsonValue item : cases) {
+    auto name = item["file"].toString();
+    Session session;
+    Check(session.Load(dir.filePath(name)).isEmpty(), name + " load");
+    auto source = session.text.body;
+    const auto expected = item["alerts"].toArray();
+    auto alerts = MarkdownAlerts(source);
+    Check(alerts.size() == expected.size(), name);
+    Input input;
+    input.source = source;
+    input.export_html = true;
+    auto out = Render(input);
+    Check(out.alerts.size() == alerts.size() &&
+              out.html.count("<div class=\"markdown-alert ") == alerts.size() &&
+              out.html.count("<p class=\"markdown-alert-title\">") ==
+                  alerts.size() &&
+              !out.html.contains("<p></p>"),
+          name + " HTML");
+    if (name == "note.md")
+      Check(out.html.contains("См. <strong>раздел 2</strong>."), name);
+    if (name == "body.md")
+      Check(out.html.contains("<table>") && out.html.contains("<ul>") &&
+                out.formulas.size() == 1 && DocumentOutline(source).size() == 1,
+            "alert children");
+    if (name == "diagram.md") {
+      input.export_html = false;
+      auto plain = Render(input);
+      Check(plain.codeBlocks.size() == 2 && plain.codeBlocks.last().colored,
+            "quoted listings without Mermaid");
+      input.mermaid = true;
+      auto pending = Render(input);
+      Check(
+          pending.pendingDiagrams.size() == 1 &&
+              pending.pendingDiagrams.first().startsWith("flowchart LR\n    A"),
+          "unquoted Mermaid literal");
+      auto literal = pending.pendingDiagrams.first();
+      Diagram bad;
+      bad.error = "fixture";
+      bad.offset = literal.indexOf("Output");
+      input.diagrams.insert(literal, bad);
+      auto failure = Render(input);
+      Check(failure.diagramIssues.size() == 1 &&
+                failure.diagramIssues.first().source.a ==
+                    source.indexOf("Output"),
+            "Mermaid source offset");
+    }
+    if (name == "repeated.md")
+      Check(out.html.count("[!TIP]") == 1 && !out.html.contains("[!NOTE]"),
+            "keep second marker");
+    if (name == "mixed-eol.md" || name == "diagram.md") {
+      auto snap = session.Snapshot();
+      snap.text = Text::Parse("#    Heading\r\n\r\n" +
+                              QString::fromUtf8(snap.text.Encode(false)));
+      auto formatted = FormatMarkdown(snap);
+      Check(formatted.candidate.text.Encode(false) ==
+                    "# Heading\r\n\r\n" + session.text.Encode(false) &&
+                FormatMarkdown(formatted.candidate).edits.isEmpty(),
+            name + " format preservation");
+    }
+    if (name == "lazy.md" || name == "spelling.md" || name == "mixed-eol.md")
+      for (const auto& span : out.spans)
+        if (span.kind == "text") {
+          Check(span.direct, name + " direct");
+        }
+    for (int i = 0; i < alerts.size(); ++i) {
+      const auto& a = alerts[i];
+      Check(out.ToSource(out.ToView(a.token.a)) == a.token.a &&
+                !out.Editable({out.ToView(a.token.a), out.ToView(a.token.a)}),
+            name + " title");
+      auto line = [&](int pos) {
+        return 1 + QStringView(source).left(pos).count('\n');
+      };
+      Check(AlertTitle(a.kind).toUpper() == expected[i]["kind"].toString() &&
+                line(a.source.a) == expected[i]["line"].toInt() &&
+                line(a.source.b) == expected[i]["end"].toInt(),
+            name + " source");
+    }
+  }
+  Input ref;
+  ref.source = "> [!NOTE]\n> [text][id]\n\n[id]: https://example.org";
+  Check(Render(ref).html.contains("href=\"https://example.org\""),
+        "external definition");
+  ref.source = "> [!NOTE]\n> A 🌿 phrase  \nследующая строка";
+  auto mapped = Render(ref);
+  for (auto& span : mapped.spans) {
+    if (span.kind != "text") continue;
+    Check(span.direct, "UTF-16 body span");
+    for (int p = span.source.a; p <= span.source.b; ++p)
+      if (mapped.ToSource(mapped.ToView(p)) != p) qFatal("alert offset %d", p);
+  }
+  for (QString invalid :
+       {">\t[!TIP]", ">     [!TIP]", "    > [!NOTE]", "> [!NОTE]"})
+    Check(MarkdownAlerts(invalid).isEmpty(), "ambiguous marker");
+  Session s;
+  s.text = Text::Parse("One\r\nTwo\n\nThree");
+  s.pos = {int(s.text.body.size()), 0};
+  Check(ChangeAlert(s, AlertKind::Tip) &&
+            s.text.Encode(false) == "> [!TIP]\r\n> One\r\n> Two\n>\n> Three",
+        "multiple paragraphs with mixed separators");
+  s.Undo();
+  s.pos = {1, 2};
+  Check(!ChangeAlert(s, AlertKind::Tip) && !s.Dirty(), "partial paragraph");
+  for (QString unsafe : {"> [!NOTE]\n> [!TIP]\n> text", "> [!NOTE]\nlazy"}) {
+    Session quote;
+    quote.text = Text::Parse(unsafe);
+    Check(!ChangeAlert(quote, AlertKind::None) && !quote.CanUndo(),
+          "unsafe demotion");
+  }
+}
 #ifdef MARKPAD_MERMAN
 void DiagramChecks(QDir dir) {
   Check(MermanStatus().contains("0.13.1"), "native SDK: " + MermanStatus());
@@ -647,6 +761,7 @@ int main(int argc, char** argv) {
     return 0;
   }
   QApplication app(argc, argv);
+  AlertChecks(QDir(QString::fromLocal8Bit(argv[1]) + "/1.0.8"));
   FormulaChecks();
   BlockSpacingChecks();
   {

@@ -59,6 +59,321 @@ void Run(Window& window, QString id) {
     action(id)->trigger();
   }
 }
+void AlertWorkflow(QDir dir, QDir temp) {
+  QSettings().clear();
+  const auto operations =
+      QJsonDocument::fromJson(Read(dir.filePath("manifest.json")))["operations"]
+          .toArray();
+  Check(operations.size() == 9 && QDir().mkpath("alerts-actual"),
+        "alert operations");
+  for (QJsonValue op : operations) {
+    QString name = op["name"].toString();
+    auto before = Read(dir.filePath(name + ".in.md"));
+    auto after = Read(dir.filePath(name + ".out.md"));
+    auto path = temp.filePath(name + ".md");
+    Check(AtomicWrite(path, before).isEmpty(), "alert input");
+    Window w;
+    w.show();
+    w.Start(path);
+    Run(w, "mode0");
+    auto* source = w.findChild<QPlainTextEdit*>("source");
+    auto* surface = w.findChild<Surface*>();
+    auto line =
+        source->document()->findBlockByNumber(op["fromLine"].toInt() - 1);
+    QTextCursor c(line);
+    if (name == "wrap") {
+      auto end =
+          source->document()->findBlockByNumber(op["toLine"].toInt() - 1);
+      c.setPosition(end.position() + end.length() - 1);
+      c.setPosition(line.position(), QTextCursor::KeepAnchor);
+    } else if (name == "body-edit") {
+      c = source->document()->find("Текст");
+    } else if (!line.text().isEmpty()) {
+      c.setPosition(line.position() + qMin(5, line.length() - 1));
+    }
+    source->setTextCursor(c);
+    const auto& doc = w.Document();
+    auto pos = doc.pos;
+    if (name == "body-edit") {
+      Run(w, "mode2");
+      QInputMethodEvent input;
+      input.setCommitString("Новый текст");
+      QApplication::sendEvent(surface, &input);
+    } else if (name == "format") {
+      Run(w, "formatDocument");
+    } else {
+      if (name == "refuse")
+        QTimer::singleShot(0, &w, [] {
+          auto* box =
+              qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+          Check(box != nullptr, "refusal message");
+          box->accept();
+        });
+      int kind = 0;
+      for (int i = 1; i <= 5; ++i)
+        if (AlertTitle(AlertKind(i)).toUpper() == op["action"].toString())
+          kind = i;
+      Run(w, "alert" + QString::number(kind));
+    }
+    Check(
+        doc.text.Encode(doc.bom) == after && doc.CanUndo() == (before != after),
+        qPrintable(name));
+    if (before != after) {
+      Run(w, "undo");
+      Check(doc.text.Encode(doc.bom) == before && !doc.Dirty() &&
+                doc.pos.a == pos.a && doc.pos.b == pos.b,
+            "alert undo");
+      Run(w, "redo");
+      Check(doc.text.Encode(doc.bom) == after, "alert redo");
+    }
+    Run(w, "save");
+    Check(Read(path) == after &&
+              AtomicWrite("alerts-actual/" + name + ".out.md", Read(path))
+                  .isEmpty(),
+          "saved bytes");
+  }
+  Preferences alertPrefs;
+  alertPrefs.style.fonts[0].setPointSize(12);
+  alertPrefs.formatOnSave = true;
+  alertPrefs.Store();
+  Window w;
+  w.show();
+  w.Start(dir.filePath("marker-only.md"));
+  Check(QTest::qWaitForWindowExposed(&w), "alert editor");
+  auto* surface = w.findChild<Surface*>();
+  for (auto mode : {"mode1", "mode2"}) {
+    Run(w, mode);
+    QTest::keyClick(surface, Qt::Key_End);
+    QTest::keyClicks(surface, "abc");
+    Check(w.Document().text.body == "> [!TIP]\n> abc", "empty alert typing");
+    auto header = surface->model.alerts.first().first;
+    surface->cursor.setPosition(header.position() + 1);
+    surface->moved();
+    QTimer::singleShot(0, &w, [] {
+      auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+      Check(box && box->button(QMessageBox::No),
+            "offer source for protected title");
+      box->button(QMessageBox::No)->click();
+    });
+    QTest::keyClicks(surface, "Z");
+    Check(w.Document().text.body == "> [!TIP]\n> abc", "protected title");
+    surface->cursor.movePosition(QTextCursor::End);
+    surface->moved();
+    QTest::keyClick(surface, Qt::Key_Home);
+    QTest::keyClick(surface, Qt::Key_Backspace);
+    Check(w.Document().text.body == "> [!TIP]\n> abc", "protected start");
+    QTest::keyClick(surface, Qt::Key_End);
+    QTest::keyClick(surface, Qt::Key_Return);
+    Check(w.Document().text.body.endsWith("abc\n> "), "quote continuation");
+    Run(w, "undo");
+    Run(w, "alert4");
+    Check(w.Document().text.body == "> [!WARNING]\n> abc", "visual type");
+    Run(w, "undo");
+    QTest::keyClick(surface, Qt::Key_A, Qt::ControlModifier);
+    Run(w, "copy");
+    Check(QApplication::clipboard()->text() == "> [!TIP]\n> abc",
+          "alert clipboard");
+    {
+      Window empty;
+      Run(empty, mode);
+      Run(empty, "paste");
+      Check(empty.Document().text.body == "> [!TIP]\n> abc",
+            "paste whole alert");
+    }
+    w.findChild<QAction*>("mode0")->trigger();
+    w.activateWindow();
+    surface->setFocus();
+    Check(surface->readOnly && QTest::qWaitFor([&] {
+            return !w.findChild<QAction*>("alert1")->isEnabled();
+          }),
+          "read-only alert actions");
+    QTest::keyClicks(surface, "bad");
+    Run(w, "paste");
+    Check(w.Document().text.body == "> [!TIP]\n> abc", "read-only alert");
+    Run(w, "mode0");
+    for (int i = 0; i < 3; ++i) Run(w, "undo");
+    Check(!w.Document().Dirty(), "single undo for first letter");
+  }
+  auto* source = w.findChild<QPlainTextEdit*>("source");
+  w.Start(dir.filePath("showcase.md"));
+  w.resize(1280, 740);
+  auto base = source->palette();
+  for (bool dark : {false, true}) {
+    auto palette = base;
+    palette.setColor(QPalette::Base,
+                     dark ? QColor("#202020") : QColor(Qt::white));
+    source->setPalette(palette);
+    Check(QTest::qWaitFor([&] {
+            for (const auto& a : MarkdownAlerts(w.Document().text.body)) {
+              auto line = source->document()->findBlock(a.token.a);
+              bool found = false;
+              for (const auto& f : line.layout()->formats())
+                if (f.start == a.token.a - line.position() &&
+                    f.length == a.token.b - a.token.a &&
+                    f.format.foreground().color() == AlertColor(a.kind, dark))
+                  found = true;
+              if (!found) return false;
+            }
+            return true;
+          }),
+          "source alert palette");
+  }
+  source->setPalette(base);
+  for (auto mode : {"mode1", "mode2"}) {
+    w.findChild<QAction*>(mode)->trigger();
+    for (bool pair : {true, false}) {
+      if (!pair) Run(w, mode);
+      int pages = surface->model.doc->pageCount();
+      for (int zoom : {75, 100, 200}) {
+        Run(w, zoom == 75 ? "zoom75" : "reset");
+        if (zoom == 200)
+          for (int i = 0; i < 10; ++i) Run(w, "in");
+        QApplication::processEvents();
+        Check(
+            surface->readOnly == pair && surface->model.alerts.size() == 5 &&
+                surface->model.html.count("<blockquote>") == 1 &&
+                (!surface->paged || pages == surface->model.doc->pageCount()) &&
+                !w.Document().Dirty(),
+            "showcase zoom and layout");
+        for (int i = 0; i < 5; ++i)
+          Check(int(surface->model.alerts[i].kind) == i + 1, "showcase type");
+      }
+      Run(w, "reset");
+    }
+    Run(w, "mode0");
+  }
+  w.Start(dir.filePath("partial.md"));
+  w.findChild<QAction*>("mode2")->trigger();
+  source->moveCursor(QTextCursor::EndOfBlock);
+  QTest::keyClicks(source, "NING]");
+  auto marked = [&] {
+    for (auto f : source->document()->begin().layout()->formats())
+      if (f.start == 2 && f.length == 10 &&
+          f.format.fontWeight() == QFont::Bold)
+        return true;
+    return false;
+  };
+  Check(QTest::qWaitFor(
+            [&] { return surface->model.alerts.size() == 1 && marked(); }),
+        "live alert and source marker");
+  QTest::keyClick(source, Qt::Key_Backspace);
+  Check(QTest::qWaitFor(
+            [&] { return surface->model.alerts.isEmpty() && !marked(); }),
+        "incomplete marker restores quote");
+  for (int i = 0; i < 6; ++i) Run(w, "undo");
+  Check(!w.Document().Dirty(), "undo partial marker typing");
+  w.Start(dir.filePath("long.md"));
+  QApplication::processEvents();
+  auto longPaper = RenderOutput(w.OutputSnapshot());
+  Check(surface->paged && surface->readOnly &&
+            surface->model.doc->pageCount() == longPaper.doc->pageCount(),
+        "long alert MP and paper pages");
+  auto yPositions = [](const Rendered& view) {
+    auto body = view.alerts.first().last;
+    auto box = view.doc->documentLayout()->blockBoundingRect(body);
+    QList<qreal> result;
+    for (int i = 0; i < body.layout()->lineCount(); ++i)
+      result.append(box.top() + body.layout()->lineAt(i).y());
+    return result;
+  };
+  Check(yPositions(longPaper) == yPositions(surface->model),
+        "long alert MP and paper line positions");
+  auto target = w.Document().text.body.indexOf("Строка 090");
+  auto block = source->document()->findBlock(target);
+  source->verticalScrollBar()->setValue(block.firstLineNumber());
+  Check(qAbs(surface->TopSource() - target) < 120, "inside long alert");
+  Run(w, "syncScroll");
+  int right = surface->TopSource();
+  source->moveCursor(QTextCursor::Start);
+  source->insertPlainText("x");
+  Check(QTest::qWaitFor([&] {
+          return surface->model.doc->toPlainText().startsWith("x") &&
+                 qAbs(surface->TopSource() - right) < 120;
+        }),
+        "independent long alert scroll");
+  Run(w, "undo");
+  Run(w, "syncScroll");
+  for (QString filename : {"mixed-eol.md", "diagram.md"}) {
+    auto path = temp.filePath(filename);
+    auto original = Read(dir.filePath(filename));
+    auto content = original;
+    QByteArray bom;
+    if (content.startsWith("\xef\xbb\xbf")) {
+      bom = content.first(3);
+      content.remove(0, 3);
+    }
+    Check(AtomicWrite(path, bom + "#    Heading\r\n\r\n" + content).isEmpty(),
+          "autoformat input");
+    w.Start(path);
+    Run(w, "save");
+    Check(Read(path) == bom + "# Heading\r\n\r\n" + content,
+          "autoformat around alert");
+    auto revision = w.Document().revision;
+    Run(w, "formatDocument");
+    Run(w, "formatDocument");
+    Check(w.Document().revision == revision, "format alert twice");
+  }
+#ifdef MARKPAD_MERMAN
+  auto diagram = Read(dir.filePath("diagram.md"));
+  diagram.replace("Input", "Initial");
+  auto active = temp.filePath("active.md");
+  Check(AtomicWrite(active, diagram).isEmpty(), "uncached diagram");
+  w.Start(active);
+  source->moveCursor(QTextCursor::Start);
+  auto count = DiagramRequestCount();
+  Check(QTest::qWaitFor([&] { return DiagramRequestCount() > count; }),
+        "alert diagram request");
+  Run(w, "alert4");
+  auto ready = [&] {
+    return surface->model.pendingDiagrams.isEmpty() &&
+           surface->model.alerts.size() == 1 &&
+           surface->model.alerts.first().kind == AlertKind::Warning &&
+           std::any_of(surface->model.spans.cbegin(),
+                       surface->model.spans.cend(),
+                       [](const Span& s) { return s.kind == "diagram"; });
+  };
+  Check(QTest::qWaitFor(ready, 10000), "changed type and rendered diagram");
+  source->setTextCursor(source->document()->find("Output"));
+  source->insertPlainText("Latest");
+  Check(QTest::qWaitFor(
+            [&] {
+              return ready() &&
+                     surface->model.diagramSources.values().join("").contains(
+                         "Latest");
+            },
+            10000),
+        "new diagram after type change");
+  auto paper = RenderOutput(w.OutputSnapshot());
+  Check(paper.error.isEmpty() &&
+            paper.diagramSources == surface->model.diagramSources &&
+            paper.alerts.first().kind == AlertKind::Warning,
+        "current output diagram");
+  Run(w, "diagnostics");
+  source->setTextCursor(source->document()->find("flowchart LR"));
+  source->insertPlainText("not_a_diagram_12345");
+  Check(QTest::qWaitFor(
+            [&] {
+              return !surface->model.diagramIssues.isEmpty() &&
+                     surface->model.codeBlocks.size() == 2;
+            },
+            10000),
+        "error restores alert listing");
+  auto* rows = w.findChild<QTreeWidget*>("diagnosticsList");
+  Check(QTest::qWaitFor([&] {
+          return rows->isEnabled() && rows->topLevelItemCount() == 1;
+        }),
+        "alert error appears in F8");
+  auto issue = surface->model.diagramIssues.first().source;
+  rows->itemActivated(rows->topLevelItem(0), 0);
+  auto at = source->document()->findBlock(issue.a);
+  Check(source->textCursor().selectionStart() == issue.a &&
+            at.text().startsWith("> ") && issue.a >= at.position() + 2,
+        "alert F8 jumps past quote prefix");
+  Run(w, "diagnostics");
+  for (int i = 0; i < 3; ++i) Run(w, "undo");
+#endif
+  QSettings().clear();
+}
 void Release107(QDir fixtures, QDir temp) {
   QSettings().clear();
   auto path = temp.filePath("protected.md");
@@ -406,6 +721,7 @@ int main(int argc, char** argv) {
   QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
   QDir fixtures(argv[1]);
   qInfo() << qVersion() << app.platformName();
+  AlertWorkflow(fixtures.filePath("1.0.8"), dir.path());
   SplitChecks(fixtures, dir.path());
   Release107(fixtures, dir.path());
   {

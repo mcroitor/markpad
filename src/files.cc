@@ -292,6 +292,8 @@ void Window::Output(QString type) {
     }
   }
   auto input = OutputSnapshot(html);
+  input.monochrome = printing && printer.colorMode() == QPrinter::GrayScale;
+  if (input.monochrome) input.style.highlights.mono = true;
   QProgressDialog progress(tr("Preparing output…"), tr("Cancel"), 0, 0, this);
   progress.setWindowModality(Qt::WindowModal);
   progress.setMinimumDuration(0);

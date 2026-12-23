@@ -175,6 +175,7 @@ void Surface::paintEvent(QPaintEvent*) {
       ctx.selections.append(sel);
     } else if (hasFocus() && !readOnly)
       ctx.cursorPosition = cursor.position();
+    DrawAlerts(p, *doc, ctx.clip);
     layout->draw(&p, ctx);
     if (std::any_of(prefs.marks.begin(), prefs.marks.end(),
                     [](bool v) { return v; })) {
@@ -417,6 +418,14 @@ void Surface::mouseDoubleClickEvent(QMouseEvent* e) {
   // The nearest caret on the right half of an image belongs to the next
   // character. Ask for the character under the pointer instead.
   int at = Hit(e->position(), Qt::ExactHit);
+  for (const auto& a : model.alerts) {
+    int hit = at < 0 ? Hit(e->position()) : at;
+    if (hit >= a.first.position() &&
+        hit < a.first.position() + a.first.length() && editAlert) {
+      editAlert(a.token.a);
+      return;
+    }
+  }
   for (const auto& span : model.spans) {
     if (span.kind == "diagram" && at >= span.visual.a && at < span.visual.b &&
         editDiagram) {
@@ -492,6 +501,21 @@ void Surface::keyPressEvent(QKeyEvent* e) {
     case Qt::Key_Backspace:
     case Qt::Key_Delete:
       if (readOnly) return;
+      if (!cursor.hasSelection()) {
+        for (const auto& a : model.alerts) {
+          int pos = cursor.position();
+          if (pos >= a.Visual().a &&
+              pos < a.first.position() + a.first.length())
+            return;
+          if (e->key() == Qt::Key_Backspace &&
+              (pos == a.first.position() + a.first.length() ||
+               pos == a.Visual().b + 1))
+            return;
+          if (e->key() == Qt::Key_Delete &&
+              (pos == a.Visual().b || pos + 1 == a.Visual().a))
+            return;
+        }
+      }
       if (!cursor.hasSelection() &&
           !cursor.movePosition(e->key() == Qt::Key_Delete
                                    ? QTextCursor::NextCharacter

@@ -6,6 +6,11 @@ Markpad is a desktop Markdown editor for Windows and Linux. It is written to wor
 
 ## Editing and preview
 
+Markpad 1.0.8 supports [GitHub alerts](docs/quick-start.md#github-alerts).
+Choose **Format → Alert** to create a Note, Tip, Important, Warning or
+Caution block. The Markdown stays portable. Previews, HTML, PDF and print
+include a title and a distinct vector icon for each type.
+
 In all modes, you edit a single document. You can modify a table in the visual mode, switch to the source text, and undo the changes there.
 
 From Markdown, press **Alt+3** for a read-only page preview beside the

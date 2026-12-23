@@ -15,9 +15,140 @@
 
 #include "editor.h"
 
+static int AlertPages(QDir dir, bool print) {
+  if (!QDir().mkpath("alert-pagination") ||
+      !QDir::setCurrent("alert-pagination"))
+    return 40;
+  Input input;
+  input.paper = true;
+  input.style.fonts[0].setPointSize(12);
+  input.source = "Introduction\n\n> [!WARNING]\n> Body";
+  auto sample = Render(input);
+  auto body = sample.alerts.first().last;
+  auto box = sample.doc->documentLayout()->blockBoundingRect(body);
+  int line = qCeil(box.height());
+  int full = qCeil(sample.doc->size().height()) + 2;
+  for (int extra : {0, line}) {
+    auto test = input;
+    auto page = test.style.page;
+    page.setUnits(QPageLayout::Point);
+    auto margins = page.margins();
+    margins.setBottom(page.fullRectPoints().height() - margins.top() - full +
+                      line - extra);
+    if (!page.setMargins(margins)) return 41;
+    test.style.page = page;
+    auto out = Render(test);
+    auto pageOf = [&](QTextBlock b) {
+      auto rect = out.doc->documentLayout()->blockBoundingRect(b);
+      return int((rect.top() + b.layout()->lineAt(0).y()) /
+                 out.doc->pageSize().height());
+    };
+    auto a = out.alerts.first();
+    qInfo() << "page height" << out.doc->pageSize().height() << pageOf(a.first)
+            << pageOf(a.last) << out.doc->pageCount() << out.error;
+    if (!out.error.isEmpty() || pageOf(a.first) != int(!extra) ||
+        pageOf(a.last) != pageOf(a.first) ||
+        out.doc->pageCount() != 1 + int(!extra))
+      return 42;
+  }
+  for (QString name : {"showcase", "long", "diagram", "unknown", "escaped"}) {
+    QFile file(dir.filePath(name + ".md"));
+    if (!file.open(QFile::ReadOnly)) return 43;
+    input.source = Text::Parse(QString::fromUtf8(file.readAll())).body;
+    input.mermaid = MermanStatus().contains("0.13.1");
+    input.export_html = true;
+    auto html = RenderOutput(input);
+    if (!AtomicWrite(name + ".html", html.html.toUtf8()).isEmpty()) return 44;
+    input.export_html = false;
+    auto out = RenderOutput(input);
+    auto& doc = *out.doc;
+    if (!out.error.isEmpty()) return 45;
+    if (name == "unknown" || name == "escaped") {
+      if (!out.alerts.isEmpty() || !html.html.contains("<blockquote>"))
+        return 46;
+      continue;
+    }
+    if (out.alerts.size() != (name == "showcase" ? 5 : 1)) return 47;
+    auto page = input.style.page;
+    page.setMode(QPageLayout::FullPageMode);
+    if (name == "long") {
+      auto b = out.alerts.first().last;
+      if (doc.pageCount() < 2 || b.layout()->lineCount() != 160 ||
+          doc.toPlainText().count("Warning") != 1)
+        return 48;
+      for (int i = 0; i < 160; ++i) {
+        auto line = b.layout()->lineAt(i);
+        if (!b.text()
+                 .mid(line.textStart(), line.textLength())
+                 .contains(QString("%1.").arg(i + 1, 3, 10, QChar('0'))))
+          return 49;
+      }
+      for (int i = 0; i < doc.pageCount(); ++i) {
+        QImage image(page.fullRectPoints().size(), QImage::Format_RGB32);
+        image.fill(Qt::white);
+        QPainter p(&image);
+        DrawPage(p, doc, input.style, i);
+        p.end();
+        auto area = input.style.page.paintRectPoints();
+        int hits = 0;
+        for (int y = 0; y < image.height(); ++y)
+          if (image.pixelColor(area.x() + 1, y) ==
+              AlertColor(AlertKind::Warning, false)) {
+            if (y < area.top() || y > area.bottom()) return 50;
+            ++hits;
+          }
+        if (!hits) return 51;
+      }
+    }
+    QPdfWriter pdf(name + ".pdf");
+    pdf.setPageLayout(page);
+    if (!PaintPages(pdf, doc, input.style, 1)) return 52;
+    QPrinter mono(QPrinter::HighResolution);
+    mono.setOutputFormat(QPrinter::PdfFormat);
+    mono.setOutputFileName(name + "-mono.pdf");
+#ifdef Q_OS_WIN
+    if (print) {
+      const QString driver = "Microsoft Print to PDF";
+      auto info = QPrinterInfo::printerInfo(driver);
+      if (info.isNull() ||
+          info.makeAndModel().compare(driver, Qt::CaseInsensitive))
+        return 53;
+      mono.setOutputFileName({});
+      mono.setPrinterName(driver);
+      if (mono.outputFormat() != QPrinter::NativeFormat ||
+          mono.printerName() != driver)
+        return 54;
+      mono.printEngine()->setProperty(
+          QPrintEngine::PPK_OutputFileName,
+          QDir::toNativeSeparators(
+              QDir().absoluteFilePath(name + "-print.pdf")));
+    }
+#else
+    if (print) return 53;
+#endif
+    mono.setPageLayout(page);
+    mono.setFullPage(true);
+    mono.setColorMode(QPrinter::GrayScale);
+    qInfo() << name << doc.pageCount() << mono.printerName()
+            << mono.colorMode();
+    auto gray = input;
+    gray.monochrome = true;
+    gray.style.highlights.mono = true;
+    auto printed = RenderOutput(gray);
+    if (!printed.error.isEmpty() ||
+        printed.doc->pageCount() != doc.pageCount() ||
+        !PaintPages(mono, *printed.doc, gray.style, 1))
+      return 55;
+  }
+  return 0;
+}
+
 // Explicitly invoked only under an isolated queue or Microsoft Print to PDF.
 int main(int argc, char** argv) {
   QApplication app(argc, argv);
+  if (argc >= 3 && QString(argv[1]) == "--alerts")
+    return AlertPages(QFileInfo(argv[2]).absoluteFilePath(),
+                      argc == 4 && QString(argv[3]) == "--print");
   const bool capture = argc == 4 && QString(argv[3]) == "--print";
   if (argc != 3 && !capture) return 2;
   QTemporaryDir profile;

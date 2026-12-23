@@ -181,7 +181,8 @@ void Session::Apply(int at, int length, const Text& replacement,
   pos = next;
   ++revision;
 }
-void Session::Edit(Selection range, QString replacement, Selection next) {
+void Session::Edit(Selection range, QString replacement, Selection next,
+                   bool prependLine) {
   int from = range.start(), length = range.end() - from;
   if (from < 0 || range.end() > text.body.size()) return;
   auto split = [this](int n) {
@@ -199,7 +200,7 @@ void Session::Edit(Selection range, QString replacement, Selection next) {
   auto separators = text.endings.mid(p, old.count('\n'));
   auto local = text.endings.value(p, text.endings.value(p - 1, "\n"));
   for (int i = 0; i < new_text.endings.size(); ++i)
-    new_text.endings[i] = separators.value(i, local);
+    new_text.endings[i] = separators.value(i - int(prependLine), local);
   if (saved > step) saved = -1;
   history.resize(step);
   history.append({from, {old, separators}, new_text, pos, next});

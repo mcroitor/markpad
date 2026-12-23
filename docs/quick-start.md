@@ -23,6 +23,40 @@ Uncheck it to keep different passages in view while editing. Rechecking
 aligns the preview with the source. Markpad remembers the layout, divider
 position and scrolling preference when you close the window.
 
+## GitHub alerts
+
+Place the cursor in a paragraph or a top-level quote, or select complete
+paragraphs. Choose **Format → Alert** and a type. On an empty line the
+command starts a new block. Separate adjacent alerts with an empty line
+without `>`. A line containing only `>` starts another paragraph inside
+the same alert.
+
+```markdown
+> [!NOTE]
+> The examples use UTF-8.
+
+> [!TIP]
+> Press **Alt+3** for a page preview.
+
+> [!IMPORTANT]
+> Check the page size before exporting.
+
+> [!WARNING]
+> Exporting can overwrite an existing PDF.
+
+> [!CAUTION]
+> Keep a backup before deleting the originals.
+```
+
+In a single formatted pane, edit the body directly. Press Enter to continue
+the quote. Click the title and choose another type in **Format → Alert**.
+Double-click the title to reach the marker in Markdown. For a marker with
+no body, place the caret at the end of the title and start typing.
+
+**Format → Alert → Convert to Blockquote** removes the marker line. The
+remaining lines keep their original prefixes. If this would expose another
+marker or change a block boundary, edit the source directly.
+
 ## Formatting and diagrams
 
 Press **Ctrl+Alt+L** in any layout to format the whole document. In
