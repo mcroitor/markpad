@@ -51,12 +51,12 @@ page of its own. When you finish, the source is still a single `.md` file.
 
 ### Document Layout
 
-- Set paper size, orientation and margins. Insert page breaks where a new section should begin.
+- Choose A4, A5, ISO B5 or Letter, set orientation and margins, and insert page breaks where a new section should begin.
 - Choose fonts, line and paragraph spacing, headers, footers and page numbering.
 
 ### Export and Printing
 
-- Export to PDF or HTML, or print through the system print dialog. Choose color or monochrome code highlighting for PDF and print.
+- Export to PDF or HTML, or print through the system print dialog. Choose Classic, Ink, Visual Studio or NetBeans for code highlighting, with a monochrome option for PDF and print.
 - [Import and export Word documents](docs/quick-start.md#word-documents) locally. Review conversion losses before importing. Export editable headings, paragraphs, lists and tables.
 
 ## Screenshots

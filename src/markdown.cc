@@ -530,6 +530,12 @@ class ParsedSource {
   QList<int> starts, offsets;
 
  public:
+  Selection Line(int index) const {
+    return {offsets[starts[index]],
+            index + 1 < starts.size() ? offsets[starts[index + 1]] - 1
+                                      : int(s.size())};
+  }
+  int LineCount() const { return starts.size(); }
   Selection Range(Node* node) const {
     // cmark uses the opening paragraph's byte column for continuation
     // lines, even if their quote prefix is shorter, longer, or absent.
@@ -1702,6 +1708,8 @@ formatting::Structure formatting::Analyze(const QString& source) {
   }
   listing::Config plain;
   plain.enabled = false;
+  QBitArray math(source.size());
+  for (const auto& f : formulas) math.fill(true, f.source.a, f.source.b);
   std::unique_ptr<cmark_iter, decltype(&cmark_iter_free)> it(
       cmark_iter_new(root.get()), cmark_iter_free);
   while (auto event = cmark_iter_next(it.get())) {
@@ -1727,6 +1735,19 @@ formatting::Structure formatting::Analyze(const QString& source) {
                              cols);
     }
     if (cmark_node_parent(n) != root.get()) continue;
+    if (cols) {
+      const int last = cmark_node_get_end_line(n);
+      const int first = cmark_node_get_start_line(n);
+      if (first < 1 || last > parsed.LineCount()) continue;
+      for (int i = first + 1; i < last; ++i) {
+        const auto row = parsed.Line(i);
+        const auto extra = ExtraCells(source, math, row.a, row.b, cols);
+        if (extra.a != extra.b) {
+          cols = 0;
+          break;
+        }
+      }
+    }
     auto alert = parsed.Classify(n);
     if (alert.kind != AlertKind::None) {
       result.semantic += '\0';

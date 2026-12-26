@@ -811,6 +811,34 @@ int main(int argc, char** argv) {
   }
   QDir fixtures(argv[1]);
   qInfo() << qVersion() << app.platformName();
+  for (QString id : {"bom", "multitable"}) {
+    Preferences prefs;
+    prefs.Load();
+    prefs.formatOnSave = true;
+    prefs.Store();
+    const auto base = fixtures.filePath("1.0.11/tables/" + id);
+    const auto original = Read(base + ".in.md");
+    const auto path = dir.filePath(id + ".md");
+    Check(AtomicWrite(path, original).isEmpty(), "R4 workflow setup");
+    Window w;
+    w.show();
+    w.Start(path);
+    auto* source = w.findChild<QPlainTextEdit*>("source");
+    auto cursor = source->textCursor();
+    cursor.movePosition(QTextCursor::End);
+    cursor.setPosition(0, QTextCursor::KeepAnchor);
+    source->setTextCursor(cursor);
+    Run(w, "save");
+    Check(Read(path) == Read(base + ".out.md") &&
+              w.Document().pos.a > w.Document().pos.b,
+          "R4 format on save with reverse selection");
+    Run(w, "undo");
+    Check(w.Document().text.Encode(w.Document().bom) == original &&
+              w.Document().pos.a == w.Document().text.body.size() &&
+              w.Document().pos.b == 0 && !w.Document().CanUndo(),
+          "R4 undo restores bytes and selection");
+  }
+  QSettings().clear();
   WordWorkflow(fixtures.filePath("1.0.9"));
   AlertWorkflow(fixtures.filePath("1.0.8"), dir.path());
   SplitChecks(fixtures, dir.path());

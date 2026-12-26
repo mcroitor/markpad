@@ -1,0 +1,116 @@
+[
+  {
+    "id": "simple",
+    "r4": true,
+    "change": true,
+    "note": "Вся простая таблица по R4."
+  },
+  {
+    "id": "aligned",
+    "r4": true,
+    "change": true,
+    "note": "Без потери выравнивания и длины."
+  },
+  {
+    "id": "rich",
+    "r4": true,
+    "change": true,
+    "note": "Изменить только разделитель."
+  },
+  {
+    "id": "pipe",
+    "r4": true,
+    "change": true,
+    "note": "Экранированная черта и код."
+  },
+  {
+    "id": "empty",
+    "r4": true,
+    "change": true,
+    "note": "Пустая ячейка."
+  },
+  {
+    "id": "without-outer",
+    "r4": true,
+    "change": true,
+    "note": "Не добавлять внешние черты."
+  },
+  {
+    "id": "tabs",
+    "r4": true,
+    "change": true,
+    "note": "Табуляции только в разделителе."
+  },
+  {
+    "id": "header-only",
+    "r4": true,
+    "change": true,
+    "note": "Нет данных и финального переноса."
+  },
+  {
+    "id": "bom",
+    "r4": true,
+    "change": true,
+    "note": "UTF-8 BOM и смешанные переводы строк."
+  },
+  {
+    "id": "good",
+    "r4": true,
+    "change": false,
+    "note": "Правильный разделитель."
+  },
+  {
+    "id": "mismatch",
+    "r4": true,
+    "change": false,
+    "note": "Несовпадение числа столбцов шапки и разделителя."
+  },
+  {
+    "id": "fake",
+    "r4": true,
+    "change": false,
+    "note": "Без заголовка."
+  },
+  {
+    "id": "code",
+    "r4": true,
+    "change": false,
+    "note": "Защищённый пример."
+  },
+  {
+    "id": "quote",
+    "r4": true,
+    "change": false,
+    "note": "Вложенная таблица."
+  },
+  {
+    "id": "alert",
+    "r4": true,
+    "change": false,
+    "note": "Внутри Alert."
+  },
+  {
+    "id": "extra",
+    "r4": true,
+    "change": false,
+    "note": "Лишняя ячейка, сохранить предупреждение F8."
+  },
+  {
+    "id": "off",
+    "r4": false,
+    "change": false,
+    "note": "R4 выключено."
+  },
+  {
+    "id": "setext",
+    "r4": true,
+    "change": false,
+    "note": "Setext и горизонтальная линия."
+  },
+  {
+    "id": "multitable",
+    "r4": true,
+    "change": true,
+    "note": "Две таблицы в одной операции."
+  }
+]

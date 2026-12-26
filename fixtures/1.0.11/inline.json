@@ -1,0 +1,518 @@
+[
+  {
+    "id": "basic",
+    "markdown": "*курсив* и **жирный**.",
+    "checks": [
+      {
+        "text": "курсив",
+        "begin": 1,
+        "end": 7,
+        "flags": [
+          "i"
+        ]
+      },
+      {
+        "text": "жирный",
+        "begin": 13,
+        "end": 19,
+        "flags": [
+          "b"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "underscore",
+    "markdown": "_italic_ и __bold__.",
+    "checks": [
+      {
+        "text": "italic",
+        "begin": 1,
+        "end": 7,
+        "flags": [
+          "i"
+        ]
+      },
+      {
+        "text": "bold",
+        "begin": 13,
+        "end": 17,
+        "flags": [
+          "b"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "both",
+    "markdown": "***Оба*** и ___Two___.",
+    "checks": [
+      {
+        "text": "Оба",
+        "begin": 3,
+        "end": 6,
+        "flags": [
+          "b",
+          "i"
+        ]
+      },
+      {
+        "text": "Two",
+        "begin": 15,
+        "end": 18,
+        "flags": [
+          "b",
+          "i"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "nested",
+    "markdown": "**Основной и *особый* текст**.",
+    "checks": [
+      {
+        "text": "Основной",
+        "begin": 2,
+        "end": 10,
+        "flags": [
+          "b"
+        ]
+      },
+      {
+        "text": "особый",
+        "begin": 14,
+        "end": 20,
+        "flags": [
+          "b",
+          "i"
+        ]
+      },
+      {
+        "text": "текст",
+        "begin": 22,
+        "end": 27,
+        "flags": [
+          "b"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "outer-i",
+    "markdown": "*Пример **объекта** в тексте*",
+    "checks": [
+      {
+        "text": "Пример",
+        "begin": 1,
+        "end": 7,
+        "flags": [
+          "i"
+        ]
+      },
+      {
+        "text": "объекта",
+        "begin": 10,
+        "end": 17,
+        "flags": [
+          "b",
+          "i"
+        ]
+      },
+      {
+        "text": "тексте",
+        "begin": 22,
+        "end": 28,
+        "flags": [
+          "i"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "utf16",
+    "markdown": "🌿 Știință, **Кишинёв** и *Iași*.",
+    "checks": [
+      {
+        "text": "Кишинёв",
+        "begin": 14,
+        "end": 21,
+        "flags": [
+          "b"
+        ]
+      },
+      {
+        "text": "Iași",
+        "begin": 27,
+        "end": 31,
+        "flags": [
+          "i"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "continued",
+    "markdown": "*начало\nпродолжение*",
+    "checks": [
+      {
+        "text": "начало",
+        "begin": 1,
+        "end": 7,
+        "flags": [
+          "i"
+        ]
+      },
+      {
+        "text": "продолжение",
+        "begin": 8,
+        "end": 19,
+        "flags": [
+          "i"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "escape",
+    "markdown": "\\*слово\\* и имя_этой_функции",
+    "checks": [
+      {
+        "text": "слово",
+        "begin": 2,
+        "end": 7,
+        "flags": []
+      },
+      {
+        "text": "этой",
+        "begin": 16,
+        "end": 20,
+        "flags": []
+      }
+    ]
+  },
+  {
+    "id": "partial",
+    "markdown": "**черновик",
+    "checks": [
+      {
+        "text": "черновик",
+        "begin": 2,
+        "end": 10,
+        "flags": []
+      }
+    ]
+  },
+  {
+    "id": "code",
+    "markdown": "`**нежирный** [ссылка](#x)`",
+    "checks": [
+      {
+        "text": "нежирный",
+        "begin": 3,
+        "end": 11,
+        "flags": []
+      },
+      {
+        "text": "ссылка",
+        "begin": 15,
+        "end": 21,
+        "flags": []
+      }
+    ]
+  },
+  {
+    "id": "code-block",
+    "markdown": "```md\n*первая* [вторая](#y)\n```",
+    "checks": [
+      {
+        "text": "первая",
+        "begin": 7,
+        "end": 13,
+        "flags": []
+      },
+      {
+        "text": "вторая",
+        "begin": 16,
+        "end": 22,
+        "flags": []
+      }
+    ]
+  },
+  {
+    "id": "math",
+    "markdown": "Формула $a*b*c$ в строке.",
+    "checks": [
+      {
+        "text": "b",
+        "begin": 11,
+        "end": 12,
+        "flags": []
+      }
+    ]
+  },
+  {
+    "id": "link",
+    "markdown": "[**Отчёт** и *приложение*](https://example.org/a_(b) \"PDF\")",
+    "checks": [
+      {
+        "text": "Отчёт",
+        "begin": 3,
+        "end": 8,
+        "flags": [
+          "b",
+          "link"
+        ]
+      },
+      {
+        "text": "приложение",
+        "begin": 14,
+        "end": 24,
+        "flags": [
+          "i",
+          "link"
+        ]
+      },
+      {
+        "text": "https://example.org/a_(b)",
+        "begin": 27,
+        "end": 52,
+        "flags": [
+          "url"
+        ]
+      },
+      {
+        "text": "PDF",
+        "begin": 54,
+        "end": 57,
+        "flags": []
+      }
+    ]
+  },
+  {
+    "id": "ref",
+    "markdown": "[Текст][id]\n\n[id]: https://example.org",
+    "checks": [
+      {
+        "text": "Текст",
+        "begin": 1,
+        "end": 6,
+        "flags": [
+          "link"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "collapsed",
+    "markdown": "[Guide][]\n\n[Guide]: https://example.org",
+    "checks": [
+      {
+        "text": "Guide",
+        "begin": 1,
+        "end": 6,
+        "flags": [
+          "link"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "missing",
+    "markdown": "[Руководство][unknown]",
+    "checks": [
+      {
+        "text": "Руководство",
+        "begin": 1,
+        "end": 12,
+        "flags": []
+      }
+    ]
+  },
+  {
+    "id": "anchor",
+    "markdown": "[Наверх](#top)",
+    "checks": [
+      {
+        "text": "Наверх",
+        "begin": 1,
+        "end": 7,
+        "flags": [
+          "link"
+        ]
+      },
+      {
+        "text": "#top",
+        "begin": 9,
+        "end": 13,
+        "flags": [
+          "url"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "local",
+    "markdown": "[Файл](docs/data.md)",
+    "checks": [
+      {
+        "text": "Файл",
+        "begin": 1,
+        "end": 5,
+        "flags": [
+          "link"
+        ]
+      },
+      {
+        "text": "docs/data.md",
+        "begin": 7,
+        "end": 19,
+        "flags": [
+          "url"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "image",
+    "markdown": "![Снимок](photo.png)",
+    "checks": [
+      {
+        "text": "Снимок",
+        "begin": 2,
+        "end": 8,
+        "flags": []
+      },
+      {
+        "text": "photo.png",
+        "begin": 10,
+        "end": 19,
+        "flags": []
+      }
+    ]
+  },
+  {
+    "id": "autolink",
+    "markdown": "<https://example.org> и <info@example.org>",
+    "checks": [
+      {
+        "text": "https://example.org",
+        "begin": 1,
+        "end": 20,
+        "flags": [
+          "link"
+        ]
+      },
+      {
+        "text": "info@example.org",
+        "begin": 25,
+        "end": 41,
+        "flags": [
+          "link"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "bare",
+    "markdown": "Сайт https://example.org/test.",
+    "checks": [
+      {
+        "text": "https://example.org/test",
+        "begin": 5,
+        "end": 29,
+        "flags": [
+          "link"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "mail",
+    "markdown": "[Почта](mailto:user@example.org)",
+    "checks": [
+      {
+        "text": "Почта",
+        "begin": 1,
+        "end": 6,
+        "flags": [
+          "link"
+        ]
+      },
+      {
+        "text": "mailto:user@example.org",
+        "begin": 8,
+        "end": 31,
+        "flags": [
+          "url"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "list",
+    "markdown": "- **Тема** и [пример](https://example.org)",
+    "checks": [
+      {
+        "text": "Тема",
+        "begin": 4,
+        "end": 8,
+        "flags": [
+          "b"
+        ]
+      },
+      {
+        "text": "пример",
+        "begin": 14,
+        "end": 20,
+        "flags": [
+          "link"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "alert",
+    "markdown": "> [!TIP]\n> *Читайте* [справку](#help)",
+    "checks": [
+      {
+        "text": "Читайте",
+        "begin": 12,
+        "end": 19,
+        "flags": [
+          "i"
+        ]
+      },
+      {
+        "text": "справку",
+        "begin": 22,
+        "end": 29,
+        "flags": [
+          "link"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "table",
+    "markdown": "| A | B |\n| --- | --- |\n| *так* | [Пример](#doc) |",
+    "checks": [
+      {
+        "text": "так",
+        "begin": 27,
+        "end": 30,
+        "flags": [
+          "i"
+        ]
+      },
+      {
+        "text": "Пример",
+        "begin": 35,
+        "end": 41,
+        "flags": [
+          "link"
+        ]
+      }
+    ]
+  }
+]

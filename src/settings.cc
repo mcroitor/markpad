@@ -255,7 +255,7 @@ void Window::Settings() {
   toggle(markdown, tr("R2: Separate headings with blank lines"),
          next.formatRules[1]);
   toggle(markdown, tr("R3: Collapse extra blank lines"), next.formatRules[2]);
-  toggle(markdown, tr("R4: Normalize simple table padding"),
+  toggle(markdown, tr("R4: Space table separators and simple cells"),
          next.formatRules[3]);
   auto* showDiagrams =
       toggle(markdown, tr("Show Mermaid diagrams"), next.mermaid);

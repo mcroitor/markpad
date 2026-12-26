@@ -90,7 +90,10 @@ marker or change a block boundary, edit the source directly.
 
 Press **Ctrl+Alt+L** in any layout to format the whole document. In
 **Settings → Markdown**, choose heading spacing, blank lines around
-headings, removal of excess blank lines or padding in simple tables.
+headings, removal of excess blank lines or table spacing. R4 adds one
+space on each side of a separator pipe, as in `| --- | ---: |`, and
+pads simple cells. In tables with links, code or empty cells, only the
+separator row changes. Tables with extra cells are skipped.
 An unclosed fence prevents formatting. Code inside fences stays unchanged.
 **Format on save** is off by default. After saving, Undo restores the previous
 text in the editor; save again to update the file.

@@ -211,6 +211,39 @@ void DiagramChecks(QDir dir) {
       "next renderer job recovers");
 }
 #endif
+void TableChecks(QDir dir) {
+  const auto cases =
+      QJsonDocument::fromJson(Read(dir.filePath("tables.json"))).array();
+  Check(cases.size() == 19, "R4 fixtures");
+  QTemporaryDir temp;
+  QDir results(qEnvironmentVariable("MARKPAD_TABLE_RESULTS", temp.path()));
+  Check(temp.isValid() && results.mkpath("."), "R4 output folder");
+  for (auto value : cases) {
+    const auto item = value.toObject();
+    const auto id = item["id"].toString();
+    const auto base = dir.filePath("tables/" + id);
+    Session s;
+    Check(s.Load(base + ".in.md").isEmpty(), id);
+    s.pos = {int(s.text.body.size()), 0};
+    const FormatRules rules{false, false, false, item["r4"].toBool()};
+    const auto plan = FormatMarkdown(s.Snapshot(), rules);
+    const auto output = results.filePath(id + ".out.md");
+    Check(plan.reason.isEmpty() &&
+              !plan.edits.isEmpty() == item["change"].toBool() &&
+              s.Commit(plan.candidate, output, s.bom).isEmpty() &&
+              Read(output) == Read(base + ".out.md") &&
+              s.pos.a == s.text.body.size() && s.pos.b == 0 &&
+              FormatMarkdown(s.Snapshot(), rules).edits.isEmpty(),
+          id + " R4 bytes and idempotence: " + plan.reason);
+    if (item["change"].toBool()) {
+      s.Undo();
+      Check(!s.CanUndo() && s.text.Encode(s.bom) == Read(base + ".in.md") &&
+                s.pos.a == s.text.body.size() && s.pos.b == 0,
+            id + " R4 undo");
+    }
+  }
+}
+
 void FormattingChecks(QDir dir) {
   Check(formatting::Analyze("- first\n- second").semantic !=
             formatting::Analyze("- first\n\n- second").semantic,
@@ -899,6 +932,7 @@ int main(int argc, char** argv) {
   MermaidChecks(dir.filePath("mermaid"));
   MermaidChecks(dir.filePath("1.0.7/classification"));
   FormattingChecks(dir.filePath("1.0.7/format"));
+  TableChecks(dir.filePath("1.0.11"));
 #ifdef MARKPAD_MERMAN
   DiagramChecks(dir.filePath("1.0.7/diagrams"));
 #endif
