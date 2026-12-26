@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "id": "visual-studio",
+  "name": "Visual Studio",
+  "light": {
+    "plain": "#202020",
+    "keyword": "#0000CC",
+    "type": "#146B76",
+    "string": "#A31515",
+    "number": "#164F85",
+    "comment": "#006B16",
+    "directive": "#743488",
+    "operator": "#272727",
+    "identifier": "#202020"
+  },
+  "dark": {
+    "plain": "#DCDCDC",
+    "keyword": "#73B9F1",
+    "type": "#4EC9B0",
+    "string": "#E8A681",
+    "number": "#B5CEA8",
+    "comment": "#8DC37B",
+    "directive": "#D59ADF",
+    "operator": "#DCDCDC",
+    "identifier": "#DBEBF7"
+  },
+  "print": {
+    "plain": "#141414",
+    "keyword": "#00009B",
+    "type": "#0C535C",
+    "string": "#811212",
+    "number": "#103C63",
+    "comment": "#005512",
+    "directive": "#572666",
+    "operator": "#151515",
+    "identifier": "#171717"
+  }
+}

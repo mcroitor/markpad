@@ -353,8 +353,23 @@ void ListingChecks(QDir fixtures) {
             config.Colors(true, false)[Keyword] == QColor("#46236C"),
         "embedded defaults");
   config.Reload();
-  Check(config.error.isEmpty() && config.styles.contains("ink"),
+  Check(config.error.isEmpty() && config.styles.contains("ink") &&
+            config.styles.contains("classic"),
         "external profiles: " + config.error);
+  for (QString id : {"netbeans", "visual-studio"}) {
+    config.id = id;
+    const auto theme = config.styles.value(id);
+    Check(theme.name == (id == "netbeans" ? "NetBeans" : "Visual Studio") &&
+              config.Colors(false, false) == theme.light &&
+              config.Colors(false, true) == theme.dark &&
+              config.Colors(true, true) == theme.paper,
+          id + " installed palettes");
+    config.mono = true;
+    for (auto color : config.Colors(true, false))
+      Check(color == Qt::black, id + " monochrome output");
+    config.mono = false;
+  }
+  config.id = "classic";
   QList<Formula> formulas;
   const auto cases =
       QJsonDocument::fromJson(Read(fixtures.filePath("cases.json"))).array();
@@ -408,6 +423,14 @@ void ListingChecks(QDir fixtures) {
     auto source =
         Text::Parse(QString::fromUtf8(Read(fixtures.filePath(name)))).body;
     const auto fences = CodeFences(source, config, formulas);
+    for (QString id : {"netbeans", "visual-studio"}) {
+      config.id = id;
+      const auto styled = CodeFences(source, config, formulas);
+      Check(styled.size() == fences.size(), name + " fence count");
+      for (int i = 0; i < fences.size(); ++i)
+        Check(styled[i].tokens == fences[i].tokens, name + " tokens " + id);
+    }
+    config.id = "classic";
     Check(!fences.empty() && fences.first().lexer == item["lexer"].toString(),
           name);
     QList<QString> roles(source.size());

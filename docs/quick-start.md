@@ -185,8 +185,9 @@ The style and size (6–120 pt) belong to your profile, not the Markdown file.
 
 ## Code highlighting
 
-Choose **Edit → Settings → Code highlighting**. Select Classic (default) or
-Ink, check the example and press OK. The first word after a fence of backticks
+Choose **Edit → Settings → Code highlighting**. Select Classic (default),
+Ink, Visual Studio or NetBeans, check the example and press OK.
+The first word after a fence of backticks
 or tildes selects the language. For example:
 
 ```cpp

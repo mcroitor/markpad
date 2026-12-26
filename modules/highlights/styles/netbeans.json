@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "id": "netbeans",
+  "name": "NetBeans",
+  "light": {
+    "plain": "#191919",
+    "keyword": "#000099",
+    "type": "#006666",
+    "string": "#A05000",
+    "number": "#7800A1",
+    "comment": "#646464",
+    "directive": "#8B2455",
+    "operator": "#772300",
+    "identifier": "#151515"
+  },
+  "dark": {
+    "plain": "#E7E7E7",
+    "keyword": "#93AFFF",
+    "type": "#6DDAD8",
+    "string": "#FFBA68",
+    "number": "#DCA6FF",
+    "comment": "#B8B8B8",
+    "directive": "#F995BD",
+    "operator": "#FF9977",
+    "identifier": "#ECECEC"
+  },
+  "print": {
+    "plain": "#161616",
+    "keyword": "#000082",
+    "type": "#005454",
+    "string": "#8B4600",
+    "number": "#58077B",
+    "comment": "#505050",
+    "directive": "#741B45",
+    "operator": "#631E00",
+    "identifier": "#111111"
+  }
+}
