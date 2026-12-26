@@ -82,6 +82,7 @@ class Highlight : public QSyntaxHighlighter {
               const bool hadFormulas = !formulas.empty();
               const bool hadAlerts = !alerts.empty();
               auto previous = std::move(lines);
+              auto priorRuns = std::move(runs);
               Analyze(d->toPlainText());
               // Qt automatically refreshes the edited block. Request a full
               // pass only when other lines may also have changed roles.
@@ -93,13 +94,16 @@ class Highlight : public QSyntaxHighlighter {
                                    hadFormulas || !formulas.empty() ||
                                    previous != lines;
               if (hasLine) lines.insert(edited, std::move(changed));
-              if (refresh && !pending) {
-                pending = true;
-                QTimer::singleShot(0, this, [this] {
-                  pending = false;
-                  rehighlight();
-                });
+              if (!refresh && !fullRefresh) {
+                for (auto i = priorRuns.cbegin(); i != priorRuns.cend(); ++i)
+                  if (i.key() != edited && runs.value(i.key()) != i.value())
+                    dirty.insert(i.key());
+                for (auto i = runs.cbegin(); i != runs.cend(); ++i)
+                  if (i.key() != edited && !priorRuns.contains(i.key()))
+                    dirty.insert(i.key());
               }
+              fullRefresh |= refresh;
+              QueueRefresh();
             });
     setDocument(d);
     Refresh();
@@ -119,20 +123,48 @@ class Highlight : public QSyntaxHighlighter {
   quint64 grammarRevision = 0;
   bool active = false;
   QHash<int, QList<listing::Token>> lines;
+  QHash<int, QList<SourceRun>> runs;
+  QSet<int> dirty;
+  bool queued = false, fullRefresh = false;
   QHash<int, Alert> alerts;
+  void QueueRefresh() {
+    if (queued || (!fullRefresh && dirty.empty())) return;
+    queued = true;
+    QTimer::singleShot(0, this, [this] {
+      queued = false;
+      auto blocks = std::exchange(dirty, {});
+      if (std::exchange(fullRefresh, false)) {
+        rehighlight();
+        return;
+      }
+      for (int index : blocks) {
+        auto block = document()->findBlockByNumber(index);
+        if (block.isValid()) rehighlightBlock(block);
+      }
+    });
+  }
   void Analyze(const QString& source) {
     grammarRevision = config.revision;
     active = config.enabled;
     lines.clear();
     alerts.clear();
-    for (const auto& a : MarkdownAlerts(source)) alerts.insert(a.source.a, a);
-    editor->setProperty("listingError", QString());
-    if (!source.contains("```") && !source.contains("~~~")) {
-      formulas =
-          source.contains('$') ? FormulaRanges(source) : QList<Formula>{};
-      return;
+    auto analysis = AnalyzeSource(source, config);
+    formulas = std::move(analysis.formulas);
+    for (const auto& a : std::as_const(analysis.alerts))
+      alerts.insert(a.source.a, a);
+    runs.clear();
+    for (auto run : std::as_const(analysis.runs)) {
+      auto block = document()->findBlock(run.begin);
+      for (; block.isValid() && block.position() < run.end;
+           block = block.next()) {
+        auto local = run;
+        local.begin = qMax(0, run.begin - block.position());
+        local.end = qMin(block.length() - 1, run.end - block.position());
+        if (local.begin < local.end) runs[block.blockNumber()].append(local);
+      }
     }
-    for (const auto& f : CodeFences(source, config, formulas)) {
+    editor->setProperty("listingError", QString());
+    for (const auto& f : std::as_const(analysis.fences)) {
       if (!f.error.isEmpty() &&
           editor->property("listingError").toString().isEmpty())
         editor->setProperty("listingError", f.error);
@@ -157,7 +189,6 @@ class Highlight : public QSyntaxHighlighter {
     }
   }
   QList<Formula> formulas;
-  bool pending = false;
   void highlightBlock(const QString& line) override {
     int start = currentBlock().position();
     auto it = std::lower_bound(
@@ -187,6 +218,17 @@ class Highlight : public QSyntaxHighlighter {
       while (matches.hasNext()) {
         auto m = matches.next();
         setFormat(m.capturedStart(), m.capturedLength(), colors[i]);
+      }
+    }
+    for (auto run : runs.value(currentBlock().blockNumber())) {
+      for (int p = run.begin; p < run.end;) {
+        auto fmt = format(p);
+        int end = p + 1;
+        while (end < run.end && format(end) == fmt) ++end;
+        if (run.bold) fmt.setFontWeight(QFont::Bold);
+        if (run.italic) fmt.setFontItalic(true);
+        setFormat(p, end - p, fmt);
+        p = end;
       }
     }
     for (; it != formulas.cend() && it->source.a < start + line.size(); ++it)

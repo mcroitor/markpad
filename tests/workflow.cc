@@ -34,6 +34,7 @@
 #include <QTreeWidget>
 
 #include "editor.h"
+#include "source_bench.h"
 
 namespace {
 void Check(bool condition, const char* name) {
@@ -776,6 +777,66 @@ void SplitChecks(QDir fixtures, QDir temp) {
 }
 }  // namespace
 
+static QTextCharFormat SourceFormat(QPlainTextEdit* source, int pos) {
+  const auto block = source->document()->findBlock(pos);
+  const int local = pos - block.position();
+  for (auto range : block.layout()->formats())
+    if (range.start <= local && local < range.start + range.length)
+      return range.format;
+  return {};
+}
+
+static void InlineWorkflow(QDir fixtures, QDir temp) {
+  QSettings().clear();
+  Window w;
+  w.show();
+  auto* source = w.findChild<QPlainTextEdit*>("source");
+  auto path = temp.filePath("inline.md");
+  auto load = [&](const QString& text) {
+    Check(AtomicWrite(path, text.toUtf8()).isEmpty(), "inline setup");
+    w.Start(path);
+    QApplication::processEvents();
+  };
+  const auto cases = QJsonDocument::fromJson(
+      Read(fixtures.filePath("1.0.11/inline.json"))).array();
+  for (QJsonValue item : cases) {
+    const auto text = item["markdown"].toString();
+    load(text);
+    Run(w, "mode0");
+    for (int mode : {0, 1, 2}) {
+      if (mode) {
+        w.findChild<QAction*>("mode" + QString::number(mode))->trigger();
+        QApplication::processEvents();
+      }
+      for (QJsonValue probe : item["checks"].toArray()) {
+        auto flags = probe["flags"].toArray();
+        for (int p = probe["begin"].toInt(); p < probe["end"].toInt(); ++p) {
+          const auto fmt = SourceFormat(source, p);
+          if ((fmt.fontWeight() >= QFont::Bold) != flags.contains("b") ||
+              fmt.fontItalic() != flags.contains("i"))
+            qFatal("Wrong QTextLayout: %s at %d, mode %d",
+                   qPrintable(item["id"].toString()), p, mode);
+        }
+      }
+      Check(source->toPlainText() == text && !w.Document().Dirty() &&
+                !w.Document().CanUndo() && !source->isReadOnly() &&
+                (!mode || w.findChild<Surface*>()->readOnly),
+            "inline styles preserve source and history");
+      if (mode) Run(w, "mode0");
+    }
+  }
+  load("*first\nsecond");
+  source->moveCursor(QTextCursor::End);
+  source->insertPlainText("*");
+  auto italic = [&] { return SourceFormat(source, 1).fontItalic(); };
+  Check(QTest::qWaitFor(italic), "update earlier line on close");
+  Run(w, "undo");
+  Check(QTest::qWaitFor([&] { return !italic(); }), "undo emphasis");
+  Run(w, "redo");
+  Check(QTest::qWaitFor(italic), "redo emphasis");
+  Run(w, "undo");
+}
+
 int main(int argc, char** argv) {
   QApplication app(argc, argv);
   QTemporaryDir dir;
@@ -783,6 +844,8 @@ int main(int argc, char** argv) {
   qputenv("MARKPAD_PROFILE", dir.path().toUtf8());
   QSettings::setDefaultFormat(QSettings::IniFormat);
   QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
+  if (qEnvironmentVariableIsSet("MARKPAD_SOURCE_BENCH"))
+    return SourceBenchmark(dir);
   {
     QSettings settings;
     Preferences prefs;
@@ -811,6 +874,8 @@ int main(int argc, char** argv) {
   }
   QDir fixtures(argv[1]);
   qInfo() << qVersion() << app.platformName();
+  InlineWorkflow(fixtures, dir.path());
+  QSettings().clear();
   for (QString id : {"bom", "multitable"}) {
     Preferences prefs;
     prefs.Load();

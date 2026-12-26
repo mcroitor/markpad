@@ -211,6 +211,45 @@ void DiagramChecks(QDir dir) {
       "next renderer job recovers");
 }
 #endif
+void InlineChecks(QDir dir) {
+  const auto cases =
+      QJsonDocument::fromJson(Read(dir.filePath("inline.json"))).array();
+  listing::Config config;
+  config.enabled = false;
+  int count = 0;
+  for (QJsonValue item : cases) {
+    auto text = item["markdown"].toString();
+    auto result = AnalyzeSource(text, config);
+    int last = 0;
+    for (const auto& run : std::as_const(result.runs)) {
+      Check(run.begin >= last && run.begin < run.end && run.end <= text.size(),
+            item["id"].toString() + " ordered source runs");
+      last = run.end;
+    }
+    for (QJsonValue probe : item["checks"].toArray()) {
+      const auto flags = probe["flags"].toArray();
+      for (int p = probe["begin"].toInt(); p < probe["end"].toInt(); ++p) {
+        SourceRun style{};
+        for (auto run : std::as_const(result.runs))
+          if (p >= run.begin && p < run.end) style = run;
+        if (style.bold != flags.contains("b") ||
+            style.italic != flags.contains("i"))
+          qFatal("Wrong inline properties: %s at %d",
+                 qPrintable(item["id"].toString()), p);
+      }
+      ++count;
+    }
+  }
+  Check(cases.size() == 25 && count == 48, "all inline fixtures");
+  auto nested = AnalyzeSource("***one*** **two *three***", config).runs;
+  Check(nested.size() == 3 && nested[0].begin == 3 && nested[0].end == 6 &&
+            nested[1].begin == 12 && nested[1].end == 16 &&
+            nested[2].begin == 17 && nested[2].end == 22,
+        "nested markers remain unstyled");
+  Check(AnalyzeSource("**a $x*y*z$ b**", config).runs.size() == 2,
+        "math splits emphasized prose");
+}
+
 void TableChecks(QDir dir) {
   const auto cases =
       QJsonDocument::fromJson(Read(dir.filePath("tables.json"))).array();
@@ -933,6 +972,7 @@ int main(int argc, char** argv) {
   MermaidChecks(dir.filePath("1.0.7/classification"));
   FormattingChecks(dir.filePath("1.0.7/format"));
   TableChecks(dir.filePath("1.0.11"));
+  InlineChecks(dir.filePath("1.0.11"));
 #ifdef MARKPAD_MERMAN
   DiagramChecks(dir.filePath("1.0.7/diagrams"));
 #endif

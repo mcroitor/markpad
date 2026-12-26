@@ -66,6 +66,19 @@ struct Alert {
 QString AlertTitle(AlertKind kind);
 QColor AlertColor(AlertKind kind, bool dark);
 QList<Alert> MarkdownAlerts(const QString& source);
+// Half-open UTF-16 positions in the exact source snapshot passed to AnalyzeSource.
+struct SourceRun {
+  int begin, end;
+  bool bold, italic;
+  bool operator==(const SourceRun&) const = default;
+};
+struct SourceAnalysis {
+  QList<SourceRun> runs;
+  QList<Formula> formulas;
+  QList<Alert> alerts;
+  QList<listing::Fence> fences;
+};
+SourceAnalysis AnalyzeSource(const QString& source, const listing::Config& config);
 bool ChangeAlert(Session& session, AlertKind kind);
 struct Rendered {
   QList<Alert> alerts;

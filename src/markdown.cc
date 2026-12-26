@@ -1569,6 +1569,53 @@ class Builder : private ParsedSource {
 
 #include "markdown.moc"
 
+SourceAnalysis AnalyzeSource(const QString& source,
+                             const listing::Config& config) {
+  SourceAnalysis result;
+  std::lock_guard guard(parser_mutex);
+  ParsedSource parsed(source);
+  auto root = parsed.Parse(result.formulas);
+  // Delimiter ranges can overlap (***text***). Only text leaves carry
+  // inherited font properties. Masked math may share a leaf with prose.
+  auto math = result.formulas.cbegin();
+  int bold = 0, italic = 0, images = 0;
+  auto add = [&](int begin, int end) {
+    if (begin < end) result.runs.append({begin, end, bold > 0, italic > 0});
+  };
+  std::unique_ptr<cmark_iter, decltype(&cmark_iter_free)> it(
+      cmark_iter_new(root.get()), cmark_iter_free);
+  for (auto event = cmark_iter_next(it.get()); event != CMARK_EVENT_DONE;
+       event = cmark_iter_next(it.get())) {
+    auto* n = cmark_iter_get_node(it.get());
+    const auto type = cmark_node_get_type(n);
+    const int delta = event == CMARK_EVENT_ENTER ? 1 : -1;
+    if (type == CMARK_NODE_IMAGE) images += delta;
+    if (type == CMARK_NODE_STRONG) bold += delta;
+    if (type == CMARK_NODE_EMPH) italic += delta;
+    if (images || event != CMARK_EVENT_ENTER) continue;
+    if (type == CMARK_NODE_BLOCK_QUOTE) {
+      auto alert = parsed.Classify(n);
+      if (alert.kind != AlertKind::None) result.alerts.append(alert);
+    } else if (type == CMARK_NODE_CODE_BLOCK) {
+      int length, offset;
+      char marker;
+      if (cmark_node_get_fenced(n, &length, &offset, &marker))
+        result.fences.append(parsed.Fence(n, config));
+    } else if (type == CMARK_NODE_TEXT && (bold || italic)) {
+      if (!cmark_node_get_start_line(n)) continue;
+      auto r = parsed.Range(n);
+      while (math != result.formulas.cend() && math->source.b <= r.a) ++math;
+      for (auto f = math; f != result.formulas.cend() && f->source.a < r.b;
+           ++f) {
+        add(r.a, f->source.a);
+        r.a = f->source.b;
+      }
+      add(r.a, r.b);
+    }
+  }
+  return result;
+}
+
 QList<Alert> MarkdownAlerts(const QString& source) {
   QList<Alert> alerts;
   if (!source.contains("[!")) return alerts;
