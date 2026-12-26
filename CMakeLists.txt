@@ -155,6 +155,9 @@ if(BUILD_TESTING)
   set_tests_properties(workflow PROPERTIES TIMEOUT 90)
   add_executable(output_check tests/output.cc)
   target_link_libraries(output_check PRIVATE desktop Qt6::PrintSupport Qt6::Test)
+  add_test(NAME paper_sizes COMMAND output_check --paper
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/1.0.11/showcase.md")
+  set_tests_properties(paper_sizes PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   add_test(NAME alert_pagination COMMAND output_check --alerts
     "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/1.0.8")
   if(MARKPAD_MERMAN)

@@ -14,8 +14,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QXmlStreamReader>
 
 #include "markdown.h"
+#include "paper.h"
 
 void expect(bool condition, const char* message) {
   if (!condition) qFatal("DOCX: %s", message);
@@ -35,6 +37,38 @@ int main(int argc, char** argv) {
     return !result.error.isEmpty();
   }
   QDir d(argv[1]);
+  CheckPaperSizes(d.filePath("../1.0.11/showcase.md"),
+                  [](const Input& input, QSizeF expected) {
+    const auto result = ExportWord(input);
+    expect(result.error.isEmpty(), "showcase export");
+    auto* data = zip_source_buffer_create(result.archive.constData(),
+                                          result.archive.size(), 0, nullptr);
+    expect(data, "archive source");
+    auto* zip = zip_open_from_source(data, ZIP_RDONLY, nullptr);
+    expect(zip, "archive");
+    zip_stat_t stat;
+    const char* name = "word/document.xml";
+    expect(zip_stat(zip, name, 0, &stat) == 0, "document size");
+    QByteArray xml(stat.size, Qt::Uninitialized);
+    auto* part = zip_fopen(zip, name, 0);
+    expect(part && zip_fread(part, xml.data(), stat.size) == xml.size(),
+           "read document");
+    zip_fclose(part);
+    zip_discard(zip);
+    QXmlStreamReader reader(xml);
+    while (!reader.atEnd()) {
+      reader.readNext();
+      if (!reader.isStartElement() || reader.name() != u"pgSz") continue;
+      const auto attrs = reader.attributes();
+      expect(qAbs(attrs.value("w:w").toInt() - expected.width() * 20) <= 20 &&
+                 qAbs(attrs.value("w:h").toInt() - expected.height() * 20) <= 20 &&
+                 (attrs.value("w:orient") == u"landscape") ==
+                     (expected.width() > expected.height()),
+             "page dimensions and orientation");
+      return;
+    }
+    qFatal("Missing w:pgSz");
+  });
   bool ok = true;
   QDir samples(d.filePath("../../docs/1.0.9"));
   auto word = ImportWord(samples.filePath("word.docx"));
