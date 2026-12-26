@@ -46,7 +46,8 @@ page of its own. When you finish, the source is still a single `.md` file.
 ### Rich Content
 
 - Write inline and display formulas, draw Mermaid diagrams and add images or tables.
-- **New in 1.0.10:** [Add a highlighting language](docs/quick-start.md#add-a-programming-language) by editing a JSON file and reloading it. Choose from ten built-in languages, including YAML, XML and HTML.
+- See bold, italic and underlined link labels in Markdown while keeping the original syntax visible.
+- [Add a highlighting language](docs/quick-start.md#add-a-programming-language) by editing a JSON file and reloading it. Choose from ten built-in languages, including YAML, XML and HTML.
 - Use GitHub Alerts for tips, warnings and other callouts.
 
 ### Document Layout

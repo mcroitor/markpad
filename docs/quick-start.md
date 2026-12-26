@@ -38,6 +38,12 @@ Use the toolbar or **View → Switch Mode** to toggle panes:
 - **Alt+2** — continuous layout.
 - **Alt+3** — page layout with print margins and page breaks.
 
+Markdown keeps all markers visible. For example, in `[**Guide**](guide.md)`
+the label is bold and underlined, and the address is colored. Reference
+links update when you add or remove their definitions. Highlighting shows
+the Markdown syntax; Markpad does not check whether a destination exists.
+Disabling code highlighting leaves emphasis and links in prose visible.
+
 From Markdown, press **Alt+3** to see pages on the right. Press **Alt+2**
 to change that preview to continuous layout. Drag the divider to resize
 the panes. In a pair, edit on the left. The right pane is read only:

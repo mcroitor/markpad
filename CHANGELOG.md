@@ -1,6 +1,13 @@
 # Markpad changelog
 
-## 1.0.10 (unreleased)
+## 1.0.11 (unreleased)
+
+- Show emphasis, strong text and link labels directly in Markdown, keeping all markup visible.
+- Add A5 and ISO B5 paper sizes. Existing A4 and Letter preferences carry over.
+- Add Visual Studio and NetBeans code palettes.
+- Normalize separator spacing in tables with rich content while preserving column alignment.
+
+## 1.0.10
 
 - Add or customize code highlighting languages with JSON files and reload them without restarting Markpad.
 - Highlight YAML (`yaml`, `yml`) and XML listings and recognize JSON number syntax.
