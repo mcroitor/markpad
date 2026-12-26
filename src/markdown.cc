@@ -706,6 +706,45 @@ Selection ExtraCells(QStringView s, const QBitArray& formula, int start,
   return {};
 }
 
+// cmark removes leading reference definitions from the inline content but
+// keeps the block's original start line. GFM autolinks may lack positions.
+int DefinitionLines(Node* block, int contentEnd) {
+  auto* last = cmark_node_last_child(block);
+  while (last && !cmark_node_get_end_line(last))
+    last = cmark_node_previous(last);
+  return last ? qMax(0, contentEnd - cmark_node_get_end_line(last)) : 0;
+}
+
+bool StandaloneComment(Node* node) {
+  if (cmark_node_get_type(node) != CMARK_NODE_HTML_BLOCK) return false;
+  const auto raw = Literal(node).trimmed();
+  return raw.startsWith("<!--") && raw.endsWith("-->") &&
+         raw.indexOf("-->", 4) == raw.size() - 3 &&
+         raw != "<!-- pagebreak -->";
+}
+
+struct HeadingLocation {
+  int line;
+  Selection range;
+};
+
+HeadingLocation LocateHeading(const ParsedSource& parsed, const QString& source,
+                              Node* node) {
+  const int first = cmark_node_get_start_line(node);
+  const int last = qMin(cmark_node_get_end_line(node), parsed.LineCount());
+  // A Setext node can end on the line after its underline, even when
+  // that line begins another block. Only inspect the recognized heading.
+  const QChar marker = cmark_node_get_heading_level(node) == 1 ? '=' : '-';
+  for (int line = first + 1; line <= last; ++line) {
+    const auto row = parsed.Line(line - 1);
+    const auto value = QStringView(source).mid(row.a, row.b - row.a).trimmed();
+    if (value.isEmpty() || value.count(marker) != value.size()) continue;
+    const int start = first + DefinitionLines(node, line - 1);
+    return {start, {parsed.Line(start - 1).a, row.b}};
+  }
+  return {first, parsed.Range(node)};
+}
+
 QList<Diagnostic> ParsedSource::Diagnostics() const {
   QList<Diagnostic> issues;
   // Calculate columns incrementally after sorting so one long line with
@@ -726,11 +765,48 @@ QList<Diagnostic> ParsedSource::Diagnostics() const {
   {
     std::lock_guard guard(parser_mutex);
     auto root = Parse(formulas);
+    auto* first = cmark_node_first_child(root.get());
+    while (first && StandaloneComment(first)) first = cmark_node_next(first);
+    int previous = 0, titleLine = 0;
+    for (auto* n = first; n; n = cmark_node_next(n)) {
+      if (cmark_node_get_type(n) != CMARK_NODE_HEADING) continue;
+      const int level = cmark_node_get_heading_level(n);
+      if (level == 1) {
+        const auto title = LocateHeading(*this, s, n);
+        if (titleLine) {
+          add(Diagnostic::DuplicateH1, title.range,
+              tr("Only one H1 is allowed. The first H1 is on line %1.")
+                  .arg(titleLine));
+        } else {
+          titleLine = title.line;
+          if (n != first)
+            add(Diagnostic::MisplacedH1, title.range,
+                tr("Move the H1 heading to the start of the document."));
+        }
+      } else if (previous && level > previous + 1) {
+        add(Diagnostic::HeadingJump, LocateHeading(*this, s, n).range,
+            tr("Heading jumps from H%1 to H%2. Consider H%3.")
+                .arg(previous)
+                .arg(level)
+                .arg(previous + 1));
+      }
+      previous = level;
+    }
+    if (first && !titleLine) {
+      int line = cmark_node_get_start_line(first);
+      if (cmark_node_get_type(first) == CMARK_NODE_HEADING)
+        line = LocateHeading(*this, s, first).line;
+      else if (cmark_node_get_type(first) == CMARK_NODE_PARAGRAPH)
+        line += DefinitionLines(first, cmark_node_get_end_line(first));
+      if (line > 0 && line <= LineCount())
+        add(Diagnostic::MissingH1, Line(line - 1),
+            tr("Start the document with a level-one heading (H1)."));
+    }
     QBitArray formula(s.size());
     for (const auto& f : formulas) formula.fill(true, f.source.a, f.source.b);
     std::unique_ptr<cmark_iter, decltype(&cmark_iter_free)> it(
         cmark_iter_new(root.get()), cmark_iter_free);
-    int previous = 0, links = 0;
+    int links = 0;
     listing::Config plain;
     plain.enabled = false;
     while (auto event = cmark_iter_next(it.get())) {
@@ -753,18 +829,6 @@ QList<Diagnostic> ParsedSource::Diagnostics() const {
                  "characters.")
                   .arg(length)
                   .arg(QChar::fromLatin1(marker)));
-      } else if (type == CMARK_NODE_HEADING) {
-        int level = cmark_node_get_heading_level(node);
-        if (previous && level > previous + 1) {
-          auto range = Range(node);
-          while (range.b > range.a && s[range.b - 1] == '\n') --range.b;
-          add(Diagnostic::HeadingJump, range,
-              tr("Heading jumps from H%1 to H%2. Consider H%3.")
-                  .arg(previous)
-                  .arg(level)
-                  .arg(previous + 1));
-        }
-        previous = level;
       } else if (type == CMARK_NODE_PARAGRAPH) {
         const int first = cmark_node_get_start_line(node);
         const int last = cmark_node_get_end_line(node);
@@ -1636,14 +1700,9 @@ SourceAnalysis AnalyzeSource(const QString& source,
       // Leading reference definitions are removed from inline content,
       // while cmark retains the original paragraph start line.
       if (event == CMARK_EVENT_ENTER && cmark_node_last_child(n)) {
-        auto* last = cmark_node_last_child(n);
-        while (last && !cmark_node_get_end_line(last))
-          last = cmark_node_previous(last);
-        if (last && cmark_node_get_end_line(last) < cmark_node_get_end_line(n)) {
-          const int start = parsed.Range(n).a;
-          if (start < source.size() && source[start] == '[')
-            lineShift = cmark_node_get_end_line(n) - cmark_node_get_end_line(last);
-        }
+        const int start = parsed.Range(n).a;
+        if (start < source.size() && source[start] == '[')
+          lineShift = DefinitionLines(n, cmark_node_get_end_line(n));
       }
     }
     if (type == CMARK_NODE_LINK) {

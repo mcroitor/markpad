@@ -128,11 +128,17 @@ its line and column (starting at 1), and a description. Click a row or
 select it and press **Enter** to select the fragment in Markdown. If only
 the formatted document was visible, Markdown opens beside it.
 
+- **Warning:** a document with content needs exactly one H1 as its first
+  block. Blank lines, standalone HTML comments and link definitions may
+  precede it. An explicit page break counts as content.
 - **Warning:** a code block has no closing fence, an explicit reference
   such as `[text][label]` or `[text][]` lacks a definition, or a table row
   contains more cells than its header. Extra cells are omitted from the
   formatted document. Escape a literal pipe in a table cell as `\|`.
-- **Suggestion:** consecutive headings skip a level, for example H1 to H3.
+- **Suggestion:** a subsection skips a level, for example H1 to H3.
+  H2 → H2 and H4 → H2 are fine. Both `#` headings and underlined headings
+  (Setext) count. Headings inside quotes, alerts and lists do not affect
+  the document hierarchy.
 
 After an edit the list is disabled briefly until the new results are ready.
 Diagnostics never change your file or prevent saving. Press **F8** again

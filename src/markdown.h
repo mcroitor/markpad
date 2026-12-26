@@ -150,7 +150,10 @@ struct Diagnostic {
     HeadingJump,
     MissingReference,
     ExtraCells,
-    Mermaid
+    Mermaid,
+    MissingH1,
+    MisplacedH1,
+    DuplicateH1
   } rule;
   enum Severity { Warning, Suggestion } severity;
   Selection source;  // Half-open UTF-16 range in the normalized source.

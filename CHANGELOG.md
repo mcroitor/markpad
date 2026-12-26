@@ -2,6 +2,7 @@
 
 ## 1.0.11 (unreleased)
 
+- Warn in F8 when the document title (H1) is missing, misplaced or repeated. Check heading levels only in the main document.
 - Show emphasis, strong text and link labels directly in Markdown, keeping all markup visible.
 - Add A5 and ISO B5 paper sizes. Existing A4 and Letter preferences carry over.
 - Add Visual Studio and NetBeans code palettes.

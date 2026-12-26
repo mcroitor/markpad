@@ -28,6 +28,7 @@
 #include <QTest>
 #include <QTextBlock>
 #include <QTextBrowser>
+#include <QTextDocumentFragment>
 #include <QToolBar>
 #include <QToolButton>
 #include <QToolTip>
@@ -425,11 +426,12 @@ void AlertWorkflow(QDir dir, QDir temp) {
         "error restores alert listing");
   auto* rows = w.findChild<QTreeWidget*>("diagnosticsList");
   Check(QTest::qWaitFor([&] {
-          return rows->isEnabled() && rows->topLevelItemCount() == 1;
+          return rows->isEnabled() && rows->topLevelItemCount() == 2 &&
+                 rows->topLevelItem(0)->text(3).contains("H1");
         }),
         "alert error appears in F8");
   auto issue = surface->model.diagramIssues.first().source;
-  rows->itemActivated(rows->topLevelItem(0), 0);
+  rows->itemActivated(rows->topLevelItem(1), 0);
   auto at = source->document()->findBlock(issue.a);
   Check(source->textCursor().selectionStart() == issue.a &&
             at.text().startsWith("> ") && issue.a >= at.position() + 2,
@@ -1008,6 +1010,56 @@ int main(int argc, char** argv) {
           "click selects discarded table text");
     w.Start(fixtures.filePath("1.0.6/clean.md"));
     Check(ready(0), "new document clears previous diagnostics");
+    const auto headings = dir.filePath("headings.md");
+    const auto bytes = QByteArray::fromHex("efbbbf") +
+                       QString("\r\n# 🌿 Название\r\n\r\nВторое\r\n===\r\n"
+                               "### Подраздел\r\n").toUtf8();
+    Check(AtomicWrite(headings, bytes).isEmpty(), "heading workflow setup");
+    w.Start(headings);
+    Check(ready(2) && rows->topLevelItem(0)->text(1) == "4:1" &&
+              rows->topLevelItem(0)->text(3).contains("line 2") &&
+              rows->topLevelItem(1)->text(1) == "6:1",
+          "duplicate title and skipped level after BOM and CRLF");
+    run("mode2");
+    rows->setCurrentItem(rows->topLevelItem(0));
+    QTest::keyClick(rows, Qt::Key_Return);
+    Check(source->textCursor().selection().toPlainText() == "Второе\n===" &&
+              w.findChild<Surface*>()->readOnly && !w.Document().Dirty() &&
+              w.Document().text.Encode(w.Document().bom) == bytes,
+          "F8 selects just the duplicate Setext title in MP");
+    source->insertPlainText("Второе\n---");
+    Check(!rows->isEnabled() && ready(0), "changing H1 to H2 fixes both issues");
+    run("undo");
+    Check(ready(2) && w.Document().text.Encode(w.Document().bom) == bytes,
+          "undo restores both heading issues and original bytes");
+    run("redo");
+    Check(ready(0), "redo refreshes heading diagnostics");
+    run("undo");
+    Check(ready(2), "restore clean heading fixture");
+    run("mode0");
+    for (QString text : {"Intro\n\n# Title", "Intro\n\n## Section"}) {
+      Check(AtomicWrite(headings, text.toUtf8()).isEmpty(), "title fixture");
+      w.Start(headings);
+      Check(ready(1), "one title warning");
+      rows->itemActivated(rows->topLevelItem(0), 0);
+      Check(source->textCursor().selectedText() ==
+                    (text.contains("##") ? "Intro" : "# Title") &&
+                !w.Document().Dirty() && !w.Document().CanUndo(),
+            "jump to misplaced or missing title without editing");
+    }
+    Check(AtomicWrite(headings, "# Title\n### Section").isEmpty(),
+          "heading jump fixture");
+    w.Start(headings);
+    Check(ready(1) && rows->topLevelItem(0)->text(3).contains("H2"),
+          "suggest H2 after H1");
+    source->setTextCursor(source->document()->find("###"));
+    source->insertPlainText("##");
+    Check(ready(0), "fix skipped level");
+    run("undo");
+    Check(ready(1), "undo restores heading jump");
+    run("redo");
+    Check(ready(0), "redo removes heading jump");
+    run("undo");
     run("diagnostics");
     Check(!rows->isVisible(), "diagnostics hidden");
     QSettings().clear();

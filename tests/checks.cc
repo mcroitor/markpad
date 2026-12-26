@@ -441,7 +441,8 @@ void MermaidChecks(QDir dir) {
                 rendered.codeBlocks.first().kind == Classify(f) &&
                 rendered.codeBlocks.first().presentation ==
                     Presentation::Listing &&
-                MarkdownDiagnostics(input.source).size() == int(!f.closed),
+                MarkdownDiagnostics("# Title\n\n" + input.source).size() ==
+                    int(!f.closed),
             name + " literal listing");
     }
   }
@@ -711,7 +712,63 @@ void ListingChecks(QDir fixtures) {
   Check(config.error.isEmpty() && tokens(config).first().role == Plain,
         "removed grammar falls back to plain text");
 }
+void HeadingChecks() {
+  using D = Diagnostic;
+  auto expect = [](QString source, QList<D::Rule> rules) {
+    auto issues = MarkdownDiagnostics(source);
+    QList<D::Rule> actual;
+    for (const auto& d : std::as_const(issues)) {
+      actual.append(d.rule);
+      const auto severity = d.rule == D::HeadingJump ? D::Suggestion : D::Warning;
+      Check(d.severity == severity && !d.message.isEmpty(),
+            "heading severity and message");
+    }
+    Check(actual == rules, "heading sequence: " + source.simplified());
+    return issues;
+  };
+  for (QString clean : {
+           "", "   \n\t\n", "<!-- comment -->", "<!-- multi\nline -->\n",
+           "[ref]: /url", "\n# Title\n\ntext", "# Title\n## A\n## B\n### C\n## D",
+           "# A\n## B\n### C\n#### D\n##### E\n###### F\n## G",
+           "Title\n=====\n## Section\n\nNext\n----",
+           "[ref]: /url\n<!-- comment -->\n# Title",
+           "# Name\n\n```md\n# Code\n```\n\n> #### Quote\n\n## Next",
+           "# Name\n\n- # Item\n\n> [!NOTE]\n> ##### Alert\n\n## Next",
+           "# Name\n\n$$\n# formula\n$$\n\n<div>\n# HTML\n</div>\n\n## Next"})
+    expect(clean, {});
+  auto missing = expect("\n[ref]: /url\nText\nmore", {D::MissingH1});
+  Check(missing[0].line == 3 && missing[0].column == 1 &&
+            missing[0].source.b - missing[0].source.a == 4,
+        "missing H1 selects first visible line after definitions");
+  expect("## Section\n### Part", {D::MissingH1});
+  Check(expect("[ref]: /url\nSection\n---", {D::MissingH1}).first().line == 2,
+        "missing H1 skips definitions before a Setext section");
+  expect("> # Quoted title\n\nText", {D::MissingH1});
+  expect("Intro\n\n# Title\n## Part", {D::MisplacedH1});
+  expect("<!-- pagebreak -->\n# Title", {D::MisplacedH1});
+  expect("<!-- note --> text\n# Title", {D::MisplacedH1});
+  expect("# A\n## B\n# C\n# D", {D::DuplicateH1, D::DuplicateH1});
+  expect("# A\n\nText\n\n### B", {D::HeadingJump});
+  expect("# A\n## B\n#### C\n##### D\n## E\n#### F",
+         {D::HeadingJump, D::HeadingJump});
+  expect("## A\n#### B\n# C\n# D",
+         {D::HeadingJump, D::MisplacedH1, D::DuplicateH1});
+  const QString setext = "<!-- note -->\n\n# 🌿 Название\n\nВторое\n===\n## Далее";
+  auto duplicates = expect(setext, {D::DuplicateH1});
+  const auto& duplicate = duplicates.first();
+  Check(duplicate.line == 5 && duplicate.column == 1 &&
+            duplicate.message.contains('3') &&
+            setext.mid(duplicate.source.a, duplicate.source.b - duplicate.source.a)
+                == "Второе\n===",
+        "Setext selection excludes next heading and names original line");
+  const QString intro = "Intro\n\n  # Late\n";
+  auto late = expect(intro, {D::MisplacedH1});
+  Check(late.first().column == 3 && late.first().source.b == intro.size() - 1,
+        "ATX selection includes markers but excludes indentation and newline");
+}
+
 void DiagnosticChecks(QDir dir) {
+  HeadingChecks();
   auto read = [&](QString file) {
     return Text::Parse(QString::fromUtf8(Read(dir.filePath(file)))).body;
   };
@@ -733,18 +790,19 @@ void DiagnosticChecks(QDir dir) {
   expect(3, Diagnostic::UnclosedFence, "```cpp", 11, 1);
   Check(MarkdownDiagnostics(read("clean.md")).isEmpty(), "fixed document");
   for (QString clean :
-       {"### Section\n## Back\n### Subsection", "Title\n=====\n\n## Subsection",
+       {"## Section\n## Back\n### Subsection",
         "`[x][id]` and $[x][y]$ and \\[x][id] and [prose]",
         "    [text][id]\n    ```", "<!-- [x][id] -->\n\n<div>\n[x][id]\n</div>",
         "[text][A  B] ![alt][a b]\n\n[a b]: /ok", "> ~~~~\n> ~~~\n> ~~~~~\n",
         "a | b\n---|---\nx | y |\nx\n", "a | b\n---|---\n`a\\|b` | c\n",
         "a | b\n---|---\n$a|b$ | c\n", "[one\n\nwhich ends here][missing]",
         "```md\n# Title\n### Example\n[a][b]\na|b\n---|---\nx|y|z\n```"}) {
-    Check(MarkdownDiagnostics(clean).isEmpty(), "no false warning: " + clean);
+    Check(MarkdownDiagnostics("# Title\n\n" + clean).isEmpty(),
+          "no false warning: " + clean);
   }
   for (QString sample : {"```", "~~~~\nx\n~~~", "> ```\n> code\noutside",
                          "- ```python\n  pass\n\noutside"}) {
-    auto result = MarkdownDiagnostics(sample);
+    auto result = MarkdownDiagnostics("# Title\n\n" + sample);
     Check(
         result.size() == 1 && result.first().rule == Diagnostic::UnclosedFence,
         "opening fence: " + sample);
@@ -752,18 +810,19 @@ void DiagnosticChecks(QDir dir) {
   for (QString sample : {"[имя][]", "![alt][id]", "[**bold**][missing]",
                          "[two\nlines][id]", "[name][two\nlines]"}) {
     auto result = MarkdownDiagnostics(sample);
-    Check(result.size() == 1 &&
-              result.first().rule == Diagnostic::MissingReference &&
-              result.first().source.a == 0 &&
-              result.first().source.b == sample.size(),
+    Check(result.size() == 2 && result.first().rule == Diagnostic::MissingH1 &&
+              result.last().rule == Diagnostic::MissingReference &&
+              result.last().source.a == 0 &&
+              result.last().source.b == sample.size(),
           "explicit reference: " + sample);
   }
   auto table = MarkdownDiagnostics("> A|B\n> -|-\n> a|b|c|d\n");
-  Check(table.size() == 1 && table.first().rule == Diagnostic::ExtraCells &&
-            table.first().line == 3 && table.first().column == 7,
+  Check(table.size() == 2 && table.first().rule == Diagnostic::MissingH1 &&
+            table.last().rule == Diagnostic::ExtraCells &&
+            table.last().line == 3 && table.last().column == 7,
         "multiple discarded cells inside quote");
   auto indented = MarkdownDiagnostics("  A|B\n  -|-\na|b|c\n");
-  Check(indented.size() == 1 && indented.first().column == 5,
+  Check(indented.size() == 2 && indented.last().column == 5,
         "row indentation independent of table header");
 }
 void BlockSpacingChecks() {
