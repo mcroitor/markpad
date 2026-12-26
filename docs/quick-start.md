@@ -4,7 +4,8 @@
 
 Open a Markdown file with **Ctrl+O**. From the source view, press **Alt+3**
 to see a page preview. Press **Alt+1** to edit directly on the page.
-Choose **Edit → Settings → Page** to check paper and margins, then
+Choose **Edit → Settings → Page** to set the paper size (A4, A5, ISO B5
+or Letter), orientation and margins, then
 **File → Export → PDF** to save a copy for printing.
 
 ## Word documents

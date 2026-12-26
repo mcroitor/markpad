@@ -783,6 +783,32 @@ int main(int argc, char** argv) {
   qputenv("MARKPAD_PROFILE", dir.path().toUtf8());
   QSettings::setDefaultFormat(QSettings::IniFormat);
   QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
+  {
+    QSettings settings;
+    Preferences prefs;
+    prefs.Load();
+    Check(prefs.style.page.pageSize().id() == QPageSize::A4, "default A4");
+    for (bool letter : {false, true}) {
+      settings.setValue("letter", letter);
+      prefs.Load();
+      Check(prefs.style.page.pageSize().id() ==
+                    (letter ? QPageSize::Letter : QPageSize::A4) &&
+                !settings.contains("paperSize"),
+            "read legacy paper without rewriting profile");
+    }
+    for (QString key : {"A4", "A5", "B5", "Letter", "unknown"}) {
+      settings.setValue("paperSize", key);
+      prefs.Load();
+      const auto expected = key == "unknown" ? QString("A4") : key;
+      const auto page = prefs.style.page.pageSize();
+      Check(key == "B5" ? page.id() == QPageSize::B5
+                        : page.key() == expected,
+            "paper priority");
+      prefs.Store();
+      Check(settings.value("paperSize") == expected, "persist paper");
+    }
+    settings.clear();
+  }
   QDir fixtures(argv[1]);
   qInfo() << qVersion() << app.platformName();
   WordWorkflow(fixtures.filePath("1.0.9"));
@@ -944,6 +970,8 @@ int main(int argc, char** argv) {
         dlg->findChild<QPushButton*>("reloadStyles")->click();
         auto* box = dlg->findChild<QComboBox*>("highlightStyle");
         box->setCurrentIndex(box->findData("ink"));
+        auto* paper = dlg->findChild<QComboBox*>("paperSize");
+        paper->setCurrentIndex(paper->findData("B5"));
         dlg->findChild<QComboBox*>("highlightOutput")->setCurrentIndex(1);
         dlg->findChild<QDialogButtonBox*>()
             ->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)
@@ -952,6 +980,9 @@ int main(int argc, char** argv) {
       run("settings");
       Preferences restored;
       restored.Load();
+      Check(restored.style.page.pageSize().id() ==
+                (accept ? QPageSize::B5 : QPageSize::A4),
+            "ISO B5 respects OK and Cancel");
       Check(keyword(editor->document()) ==
                 (accept ? restored.style.highlights.Colors(false, dark)[listing::Type]
                         : ink),
