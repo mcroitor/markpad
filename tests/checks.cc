@@ -233,7 +233,9 @@ void InlineChecks(QDir dir) {
         for (auto run : std::as_const(result.runs))
           if (p >= run.begin && p < run.end) style = run;
         if (style.bold != flags.contains("b") ||
-            style.italic != flags.contains("i"))
+            style.italic != flags.contains("i") ||
+            style.link != flags.contains("link") ||
+            style.url != flags.contains("url"))
           qFatal("Wrong inline properties: %s at %d",
                  qPrintable(item["id"].toString()), p);
       }
@@ -248,6 +250,59 @@ void InlineChecks(QDir dir) {
         "nested markers remain unstyled");
   Check(AnalyzeSource("**a $x*y*z$ b**", config).runs.size() == 2,
         "math splits emphasized prose");
+  const QString repeated =
+      "`a@b.org` ![a@b.org](a@b.org) <i title=\"a@b.org\"> "
+      "a@b.org, a@b.org. https://x.org https://x.org.";
+  auto links = AnalyzeSource(repeated, config).runs;
+  Check(links.size() == 4 && links.first().begin == repeated.indexOf("a@b.org,"),
+        "skip code, image and HTML before email autolinks");
+  for (int i = 0; i < links.size(); ++i) {
+    const auto run = links[i];
+    Check(run.link && (i == 0 || run.begin > links[i - 1].end) &&
+              repeated.mid(run.begin, run.end - run.begin) ==
+                  (i < 2 ? "a@b.org" : "https://x.org"),
+          "ordered autolinks exclude punctuation");
+  }
+  const QString multiline = "[one\n  two](<docs/a b> \"title\")";
+  auto parts = AnalyzeSource(multiline, config).runs;
+  Check(parts.size() == 3 && parts[0].link && parts[1].link && parts[2].url &&
+            parts[1].begin == multiline.indexOf("two") &&
+            multiline.mid(parts[2].begin, parts[2].end - parts[2].begin) ==
+                "docs/a b",
+        "multiline label and angle destination");
+  const QString quoted = "> *one\n>   two\nthree*";
+  auto quote = AnalyzeSource(quoted, config).runs;
+  Check(quote.size() == 3 && quote[1].begin == quoted.indexOf("two") &&
+            quote[2].begin == quoted.indexOf("three") &&
+            quote[2].end == quoted.size() - 1,
+        "variable quote prefixes and lazy continuation");
+  const QString definition = "[ref]: https://example.org\n[ref]";
+  auto resolved = AnalyzeSource(definition, config).runs;
+  Check(resolved.size() == 1 && resolved.first().link &&
+            resolved.first().begin == definition.lastIndexOf("ref"),
+        "definition sharing a paragraph with its shortcut");
+  Check(AnalyzeSource("```mermaid\n**x** [x](#y)\n```\n\n"
+                      "<div title=\"**x** [link](#x)\">\n</div>",
+                      config).runs.isEmpty(),
+        "Mermaid and HTML protected with lexing disabled");
+  for (bool mono : {false, true}) {
+    Input input;
+    input.source = "[**bold** *italic*](https://example.org) "
+                   "[local](docs/a.md) [bad](javascript:bad)";
+    input.paper = true;
+    input.style.highlights.mono = mono;
+    auto model = Render(input);
+    auto bold = model.doc->find("bold").charFormat();
+    auto italic = model.doc->find("italic").charFormat();
+    Check(bold.fontWeight() == QFont::Bold && italic.fontItalic() &&
+              bold.fontUnderline() && italic.fontUnderline() &&
+              (!mono || bold.foreground().color() == Qt::black) &&
+              !model.doc->find("local").charFormat().fontUnderline() &&
+              !model.doc->find("bad").charFormat().fontUnderline() &&
+              !model.html.contains("javascript:") &&
+              !model.html.contains("docs/a.md"),
+          "formatted links retain URL policy and print styles");
+  }
 }
 
 void TableChecks(QDir dir) {

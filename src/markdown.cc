@@ -536,7 +536,7 @@ class ParsedSource {
                                       : int(s.size())};
   }
   int LineCount() const { return starts.size(); }
-  Selection Range(Node* node) const {
+  Selection Range(Node* node, int lineShift = 0) const {
     // cmark uses the opening paragraph's byte column for continuation
     // lines, even if their quote prefix is shorter, longer, or absent.
     auto* para = cmark_node_parent(node);
@@ -546,22 +546,27 @@ class ParsedSource {
     auto at = [&](int line, int column) {
       if (para && cmark_node_get_type(para) == CMARK_NODE_PARAGRAPH &&
           line > cmark_node_get_start_line(para) && line <= starts.size()) {
-        auto* parent = cmark_node_parent(para);
-        if (parent && cmark_node_get_type(parent) == CMARK_NODE_BLOCK_QUOTE &&
-            Classify(parent).kind != AlertKind::None) {
-          int begin = starts[line - 1], p = begin;
-          while (p < utf.size() && utf[p] == ' ') ++p;
-          if (p < utf.size() && utf[p] == '>') ++p;
-          while (p < utf.size() && utf[p] == ' ') ++p;
-          column += p - begin - (cmark_node_get_start_column(para) - 1);
+        int begin = starts[line - 1], p = begin;
+        auto indent = [&] {
+          while (p < utf.size() && (utf[p] == ' ' || utf[p] == '\t')) ++p;
+        };
+        indent();
+        for (auto* parent = cmark_node_parent(para);
+             parent && p < utf.size() && utf[p] == '>';
+             parent = cmark_node_parent(parent)) {
+          if (cmark_node_get_type(parent) != CMARK_NODE_BLOCK_QUOTE) continue;
+          ++p;
+          indent();
         }
+        column += p - begin - (cmark_node_get_start_column(para) - 1);
       }
       int b = starts.value(line - 1, 0) + qMax(0, column);
       return offsets.value(b, s.size());
     };
-    int a = at(cmark_node_get_start_line(node),
+    int a = at(cmark_node_get_start_line(node) + lineShift,
                cmark_node_get_start_column(node) - 1);
-    int b = at(cmark_node_get_end_line(node), cmark_node_get_end_column(node));
+    int b = at(cmark_node_get_end_line(node) + lineShift,
+               cmark_node_get_end_column(node));
     return {a, qMax(a, b)};
   }
 
@@ -1526,8 +1531,8 @@ class Builder : private ParsedSource {
       auto url = SafeUrl(QString::fromUtf8(cmark_node_get_url(n)));
       if (!url.isEmpty()) {
         result.html += "<a href=\"" + url + "\">";
-        fmt.setForeground(in.monochrome ? QColor(Qt::black)
-                                        : QColor("#16599e"));
+        const bool mono = in.monochrome || (in.paper && in.style.highlights.mono);
+        fmt.setForeground(mono ? QColor(Qt::black) : QColor("#16599e"));
         fmt.setFontUnderline(true);
       }
       Children(n, fmt);
@@ -1569,18 +1574,46 @@ class Builder : private ParsedSource {
 
 #include "markdown.moc"
 
+namespace {
+// Only inspect the suffix of a link already recognized by cmark. Its last
+// child ends before the closing bracket (or before the closing code ticks).
+Selection Destination(QStringView text, Selection link, int afterLabel) {
+  if (link.a >= link.b || text[link.b - 1] != ')') return {};
+  int p = qMax(link.a, afterLabel);
+  while (p < link.b && text[p] == '`') ++p;
+  if (text.mid(p, 2) != u"](") return {};
+  p += 2;
+  while (p < link.b && text[p].isSpace()) ++p;
+  const bool angle = p < link.b && text[p] == '<';
+  if (angle) ++p;
+  const int begin = p;
+  // Nested parentheses are part of the destination. The final ')' is
+  // excluded by the node boundary; an optional title follows whitespace.
+  while (p < link.b - 1) {
+    if (angle ? text[p] == '>' : text[p].isSpace()) break;
+    if (text[p] == '\\' && p + 1 < link.b - 1) ++p;
+    ++p;
+  }
+  return {begin, p};
+}
+}  // namespace
+
 SourceAnalysis AnalyzeSource(const QString& source,
                              const listing::Config& config) {
   SourceAnalysis result;
   std::lock_guard guard(parser_mutex);
   ParsedSource parsed(source);
   auto root = parsed.Parse(result.formulas);
+  const bool local = !source.contains("]:") && !source.contains('$');
   // Delimiter ranges can overlap (***text***). Only text leaves carry
   // inherited font properties. Masked math may share a leaf with prose.
   auto math = result.formulas.cbegin();
-  int bold = 0, italic = 0, images = 0;
+  int bold = 0, italic = 0, images = 0, lineShift = 0;
+  bool link = false;
+  int continuation = -1;
   auto add = [&](int begin, int end) {
-    if (begin < end) result.runs.append({begin, end, bold > 0, italic > 0});
+    if (begin < end && (bold || italic || link))
+      result.runs.append({begin, end, bold > 0, italic > 0, link});
   };
   std::unique_ptr<cmark_iter, decltype(&cmark_iter_free)> it(
       cmark_iter_new(root.get()), cmark_iter_free);
@@ -1592,7 +1625,39 @@ SourceAnalysis AnalyzeSource(const QString& source,
     if (type == CMARK_NODE_IMAGE) images += delta;
     if (type == CMARK_NODE_STRONG) bold += delta;
     if (type == CMARK_NODE_EMPH) italic += delta;
-    if (images || event != CMARK_EVENT_ENTER) continue;
+    if (images) continue;
+    if (type == CMARK_NODE_PARAGRAPH) {
+      continuation = -1;
+      lineShift = 0;
+      if (local && event == CMARK_EVENT_ENTER &&
+          cmark_node_parent(n) == root.get() &&
+          cmark_node_get_start_line(n) == cmark_node_get_end_line(n))
+        result.independent.insert(cmark_node_get_start_line(n) - 1);
+      // Leading reference definitions are removed from inline content,
+      // while cmark retains the original paragraph start line.
+      if (event == CMARK_EVENT_ENTER && cmark_node_last_child(n)) {
+        auto* last = cmark_node_last_child(n);
+        while (last && !cmark_node_get_end_line(last))
+          last = cmark_node_previous(last);
+        if (last && cmark_node_get_end_line(last) < cmark_node_get_end_line(n)) {
+          const int start = parsed.Range(n).a;
+          if (start < source.size() && source[start] == '[')
+            lineShift = cmark_node_get_end_line(n) - cmark_node_get_end_line(last);
+        }
+      }
+    }
+    if (type == CMARK_NODE_LINK) {
+      link = event == CMARK_EVENT_ENTER;
+      if (!link && cmark_node_get_start_line(n)) {
+        auto r = parsed.Range(n, lineShift);
+        auto* last = cmark_node_last_child(n);
+        int after = last ? parsed.Range(last, lineShift).b : r.a + 1;
+        auto url = Destination(source, r, after);
+        if (url.a < url.b)
+          result.runs.append({url.a, url.b, false, false, false, true});
+      }
+    }
+    if (event != CMARK_EVENT_ENTER) continue;
     if (type == CMARK_NODE_BLOCK_QUOTE) {
       auto alert = parsed.Classify(n);
       if (alert.kind != AlertKind::None) result.alerts.append(alert);
@@ -1601,9 +1666,32 @@ SourceAnalysis AnalyzeSource(const QString& source,
       char marker;
       if (cmark_node_get_fenced(n, &length, &offset, &marker))
         result.fences.append(parsed.Fence(n, config));
-    } else if (type == CMARK_NODE_TEXT && (bold || italic)) {
-      if (!cmark_node_get_start_line(n)) continue;
-      auto r = parsed.Range(n);
+    } else if (type == CMARK_NODE_TEXT) {
+      auto r = parsed.Range(n, lineShift);
+      const auto literal = Literal(n);
+      if (!cmark_node_get_start_line(n)) {
+        // GFM splits email addresses out of a positioned text node. Its
+        // following fragments have no coordinates. Only advance through
+        // exact contiguous matches, never search inside other nodes.
+        if (continuation < 0 ||
+            QStringView(source).mid(continuation, literal.size()) != literal) {
+          continuation = -1;
+          continue;
+        }
+        r = {continuation, continuation + int(literal.size())};
+      } else if (link && cmark_node_parent(n) &&
+                 cmark_node_get_type(cmark_node_parent(n)) == CMARK_NODE_LINK &&
+                 r.a == parsed.Range(cmark_node_parent(n), lineShift).a) {
+        // Bare URLs often start one column too early, overlapping the
+        // preceding text. Anchor to the verified suffix instead.
+        if (!QStringView(source).mid(r.a, r.b - r.a).endsWith(literal))
+          continue;
+        r.a = r.b - literal.size();
+      } else if (QStringView(source).mid(r.a, r.b - r.a).startsWith(literal)) {
+        r.b = r.a + literal.size();
+      }
+      continuation = r.b;
+      if (!bold && !italic && !link) continue;
       while (math != result.formulas.cend() && math->source.b <= r.a) ++math;
       for (auto f = math; f != result.formulas.cend() && f->source.a < r.b;
            ++f) {

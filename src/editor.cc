@@ -28,6 +28,7 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
+#include <cmath>
 
 #include "toolbar_icons.h"
 
@@ -69,6 +70,24 @@ class Source : public QPlainTextEdit {
     numbers.resize(numbers.width(), height());
   }
 };
+QColor SourceLinkColor(const QPalette& palette) {
+  auto luminance = [](QColor c) {
+    auto linear = [](double v) {
+      return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4);
+    };
+    return .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) +
+           .0722 * linear(c.blueF());
+  };
+  const double base = luminance(palette.color(QPalette::Base)) + .05;
+  for (auto color : {palette.color(QPalette::Link), QColor("#16599e"),
+                     QColor("#85caff")}) {
+    const double ink = luminance(color) + .05;
+    if (color.alpha() == 255 && qMax(base, ink) >= 4.5 * qMin(base, ink))
+      return color;
+  }
+  return base >= .225 ? Qt::black : Qt::white;
+}
+
 class Highlight : public QSyntaxHighlighter {
  public:
   Highlight(QPlainTextEdit* source, const listing::Config& settings)
@@ -79,6 +98,8 @@ class Highlight : public QSyntaxHighlighter {
     connect(d, &QTextDocument::contentsChange, this,
             [this, d](int at, int removed, int added) {
               if (!removed && !added) return;
+              if (!removed && added == 1 && UpdateWord(d->findBlock(at), at))
+                return;
               const bool hadFormulas = !formulas.empty();
               const bool hadAlerts = !alerts.empty();
               auto previous = std::move(lines);
@@ -109,6 +130,7 @@ class Highlight : public QSyntaxHighlighter {
     Refresh();
   }
   void Refresh() {
+    linkColor = SourceLinkColor(editor->palette());
     colors = config.Colors(
         false, editor->palette().color(QPalette::Base).lightness() < 128);
     if (grammarRevision != config.revision || active != config.enabled)
@@ -120,13 +142,38 @@ class Highlight : public QSyntaxHighlighter {
   QPlainTextEdit* editor;
   const listing::Config& config;
   listing::Palette colors;
+  QColor linkColor;
   quint64 grammarRevision = 0;
   bool active = false;
   QHash<int, QList<listing::Token>> lines;
   QHash<int, QList<SourceRun>> runs;
+  QSet<int> independent;
   QSet<int> dirty;
   bool queued = false, fullRefresh = false;
   QHash<int, Alert> alerts;
+  // A letter inserted between two letters cannot change block boundaries.
+  // Restrict this path to parser-confirmed standalone paragraphs. Fences,
+  // math and alerts use absolute offsets, and references can affect distant
+  // blocks, so documents containing them use the full analysis instead.
+  bool UpdateWord(const QTextBlock& block, int at) {
+    const int index = block.blockNumber();
+    if (!independent.contains(index) || !lines.isEmpty() || !alerts.isEmpty() ||
+        !formulas.isEmpty())
+      return false;
+    const auto text = block.text();
+    const int p = at - block.position();
+    if (p < 1 || p + 1 >= text.size() || !text[p - 1].isLetter() ||
+        !text[p].isLetter() || !text[p + 1].isLetter() || text.contains('<'))
+      return false;
+    auto local = AnalyzeSource(text, config);
+    if (!local.independent.contains(0)) return false;
+    if (local.runs.empty())
+      runs.remove(index);
+    else
+      runs.insert(index, std::move(local.runs));
+    return true;
+  }
+
   void QueueRefresh() {
     if (queued || (!fullRefresh && dirty.empty())) return;
     queued = true;
@@ -149,6 +196,7 @@ class Highlight : public QSyntaxHighlighter {
     lines.clear();
     alerts.clear();
     auto analysis = AnalyzeSource(source, config);
+    independent = std::move(analysis.independent);
     formulas = std::move(analysis.formulas);
     for (const auto& a : std::as_const(analysis.alerts))
       alerts.insert(a.source.a, a);
@@ -210,7 +258,7 @@ class Highlight : public QSyntaxHighlighter {
     static const QList<QRegularExpression> patterns{
         QRegularExpression(R"(^ {0,3}#{1,6} .*)"),
         QRegularExpression(R"((?:^ *(?:[-+*>]|\d+\.) |[*_~`]+))"),
-        QRegularExpression(R"(!?\[.*?\]\(.*?\)|`[^`]*`)"),
+        QRegularExpression(R"(!\[.*?\]\(.*?\)|`[^`]*`)"),
         QRegularExpression(R"(^ *<!-- pagebreak --> *$)")};
     static const QColor colors[]{"#4288ce", "#ba7760", "#348f83", "#9d68c7"};
     for (int i = 0; i < patterns.size(); ++i) {
@@ -227,6 +275,8 @@ class Highlight : public QSyntaxHighlighter {
         while (end < run.end && format(end) == fmt) ++end;
         if (run.bold) fmt.setFontWeight(QFont::Bold);
         if (run.italic) fmt.setFontItalic(true);
+        if (run.link || run.url) fmt.setForeground(linkColor);
+        if (run.link) fmt.setFontUnderline(true);
         setFormat(p, end - p, fmt);
         p = end;
       }

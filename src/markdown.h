@@ -70,10 +70,13 @@ QList<Alert> MarkdownAlerts(const QString& source);
 struct SourceRun {
   int begin, end;
   bool bold, italic;
+  bool link = false, url = false;
   bool operator==(const SourceRun&) const = default;
 };
 struct SourceAnalysis {
   QList<SourceRun> runs;
+  // Zero-based, single-line top-level paragraphs without shared definitions.
+  QSet<int> independent;
   QList<Formula> formulas;
   QList<Alert> alerts;
   QList<listing::Fence> fences;

@@ -797,6 +797,9 @@ static void InlineWorkflow(QDir fixtures, QDir temp) {
     w.Start(path);
     QApplication::processEvents();
   };
+  load("[sample](#x)");
+  const auto ink = SourceFormat(source, 1).foreground();
+  Check(ink.style() == Qt::SolidPattern, "source link foreground");
   const auto cases = QJsonDocument::fromJson(
       Read(fixtures.filePath("1.0.11/inline.json"))).array();
   for (QJsonValue item : cases) {
@@ -813,7 +816,10 @@ static void InlineWorkflow(QDir fixtures, QDir temp) {
         for (int p = probe["begin"].toInt(); p < probe["end"].toInt(); ++p) {
           const auto fmt = SourceFormat(source, p);
           if ((fmt.fontWeight() >= QFont::Bold) != flags.contains("b") ||
-              fmt.fontItalic() != flags.contains("i"))
+              fmt.fontItalic() != flags.contains("i") ||
+              fmt.fontUnderline() != flags.contains("link") ||
+              (fmt.foreground() == ink) !=
+                  (flags.contains("link") || flags.contains("url")))
             qFatal("Wrong QTextLayout: %s at %d, mode %d",
                    qPrintable(item["id"].toString()), p, mode);
         }
@@ -835,6 +841,32 @@ static void InlineWorkflow(QDir fixtures, QDir temp) {
   Run(w, "redo");
   Check(QTest::qWaitFor(italic), "redo emphasis");
   Run(w, "undo");
+  load("[one][id] and [id]");
+  source->moveCursor(QTextCursor::End);
+  source->insertPlainText("\n\n[id]: https://example.org");
+  auto linked = [&] {
+    return SourceFormat(source, 1).fontUnderline() &&
+           SourceFormat(source, 15).fontUnderline();
+  };
+  Check(QTest::qWaitFor(linked), "reference definition updates earlier uses");
+  Run(w, "undo");
+  Check(QTest::qWaitFor([&] {
+          return !SourceFormat(source, 1).fontUnderline() &&
+                 !SourceFormat(source, 15).fontUnderline();
+        }), "undo definition");
+  Run(w, "redo");
+  Check(QTest::qWaitFor(linked), "redo definition");
+  Run(w, "undo");
+  load("[**bold** and `code`](#id) **a $x*y*z$ b**");
+  Check(!SourceFormat(source, 1).fontUnderline() &&
+            SourceFormat(source, 3).fontUnderline() &&
+            !SourceFormat(source, 15).fontUnderline() &&
+            SourceFormat(source, 32).fontWeight() < QFont::Bold,
+        "markers, code and formulas retain their own styling");
+  source->selectAll();
+  Run(w, "copy");
+  Check(QApplication::clipboard()->text() == source->toPlainText(),
+        "copy styled Markdown preserves markup");
 }
 
 int main(int argc, char** argv) {
