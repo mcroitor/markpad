@@ -37,7 +37,7 @@
   {
     "input": "complex-table.in.md",
     "expected": "complex-table.out.md",
-    "changed": false
+    "changed": true
   },
   {
     "input": "unsafe.in.md",

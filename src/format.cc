@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QRegularExpression>
 #include <QTextBoundaryFinder>
+#include <algorithm>
 #include <limits>
 
 namespace {
@@ -12,11 +13,12 @@ void Spaces(Edits& changes, int a, int b) {
   if (b > a + 1) changes.append(Replacement{{a + 1, b}, {}});
 }
 
-Edits Table(const QList<QStringView>& lines, const QList<int>& offsets,
-            formatting::Block block) {
+Edits SimpleRows(const QList<QStringView>& lines, const QList<int>& offsets,
+                 formatting::Block block) {
   Edits edits;
   static const QRegularExpression unsafe(R"([\\`$<>\[\]*_~!\t&]|://|www\.|@)");
   for (int i = block.first; i <= block.last; ++i) {
+    if (i == block.first + 1) continue;
     auto row = lines[i];
     if (!row.startsWith('|') || !row.endsWith('|') ||
         row.count('|') != block.columns + 1 || unsafe.matchView(row).hasMatch())
@@ -33,6 +35,44 @@ Edits Table(const QList<QStringView>& lines, const QList<int>& offsets,
     }
   }
   return edits;
+}
+
+Edits Table(const QList<QStringView>& lines, const QList<int>& offsets,
+            formatting::Block block) {
+  const int index = block.first + 1;
+  if (index > block.last) return {};
+  const auto row = lines[index];
+  const int offset = offsets[index];
+  Edits edits;
+  auto pad = [&](int a, int b) {
+    if (row.sliced(a, b - a).contains('\t'))
+      edits.append({{offset + a, offset + b}, " "});
+    else
+      Spaces(edits, offset + a, offset + b);
+  };
+  static const QRegularExpression cell(R"(^[ \t]*(:?-+:?)[ \t]*$)");
+  int start = 0, columns = 0;
+  for (auto part : row.split('|')) {
+    const int end = start + part.size();
+    const auto match = cell.matchView(part);
+    if (match.hasMatch()) {
+      ++columns;
+      if (start > 0) pad(start, start + match.capturedStart(1));
+      if (end < row.size()) pad(start + match.capturedEnd(1), end);
+    } else if ((start && end < row.size()) || !part.trimmed().isEmpty()) {
+      return {};
+    }
+    start = end + 1;
+  }
+  if (columns != block.columns) return {};
+  auto rows = SimpleRows(lines, offsets, block);
+  const auto split = rows.size();
+  rows += edits;
+  std::inplace_merge(rows.begin(), rows.begin() + split, rows.end(),
+                     [](const Replacement& a, const Replacement& b) {
+                       return a.range.a < b.range.a;
+                     });
+  return rows;
 }
 
 Edits Plan(const QString& text, const formatting::Structure& tree,
@@ -141,10 +181,10 @@ FormatPlan FormatMarkdown(PreparedText input, FormatRules rules) {
       if (!boundary.isAtBoundary()) return result;
     }
     copy(e.range.a);
-    // The only deletions are runs of ASCII spaces or whole empty lines.
+    // Tabs may only be replaced by a space in table separator padding.
     auto removed = QStringView(input.text.body).sliced(pos, e.range.b - pos);
     for (auto c : removed)
-      if (c != ' ' && c != '\n') return result;
+      if (c != ' ' && c != '\n' && !(c == '\t' && e.text == " ")) return result;
     line += removed.count('\n');
     pos = e.range.b;
     out.body += e.text;

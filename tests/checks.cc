@@ -211,6 +211,133 @@ void DiagramChecks(QDir dir) {
       "next renderer job recovers");
 }
 #endif
+void InlineChecks(QDir dir) {
+  const auto cases =
+      QJsonDocument::fromJson(Read(dir.filePath("inline.json"))).array();
+  listing::Config config;
+  config.enabled = false;
+  int count = 0;
+  for (QJsonValue item : cases) {
+    auto text = item["markdown"].toString();
+    auto result = AnalyzeSource(text, config);
+    int last = 0;
+    for (const auto& run : std::as_const(result.runs)) {
+      Check(run.begin >= last && run.begin < run.end && run.end <= text.size(),
+            item["id"].toString() + " ordered source runs");
+      last = run.end;
+    }
+    for (QJsonValue probe : item["checks"].toArray()) {
+      const auto flags = probe["flags"].toArray();
+      for (int p = probe["begin"].toInt(); p < probe["end"].toInt(); ++p) {
+        SourceRun style{};
+        for (auto run : std::as_const(result.runs))
+          if (p >= run.begin && p < run.end) style = run;
+        if (style.bold != flags.contains("b") ||
+            style.italic != flags.contains("i") ||
+            style.link != flags.contains("link") ||
+            style.url != flags.contains("url"))
+          qFatal("Wrong inline properties: %s at %d",
+                 qPrintable(item["id"].toString()), p);
+      }
+      ++count;
+    }
+  }
+  Check(cases.size() == 25 && count == 48, "all inline fixtures");
+  auto nested = AnalyzeSource("***one*** **two *three***", config).runs;
+  Check(nested.size() == 3 && nested[0].begin == 3 && nested[0].end == 6 &&
+            nested[1].begin == 12 && nested[1].end == 16 &&
+            nested[2].begin == 17 && nested[2].end == 22,
+        "nested markers remain unstyled");
+  Check(AnalyzeSource("**a $x*y*z$ b**", config).runs.size() == 2,
+        "math splits emphasized prose");
+  const QString repeated =
+      "`a@b.org` ![a@b.org](a@b.org) <i title=\"a@b.org\"> "
+      "a@b.org, a@b.org. https://x.org https://x.org.";
+  auto links = AnalyzeSource(repeated, config).runs;
+  Check(links.size() == 4 && links.first().begin == repeated.indexOf("a@b.org,"),
+        "skip code, image and HTML before email autolinks");
+  for (int i = 0; i < links.size(); ++i) {
+    const auto run = links[i];
+    Check(run.link && (i == 0 || run.begin > links[i - 1].end) &&
+              repeated.mid(run.begin, run.end - run.begin) ==
+                  (i < 2 ? "a@b.org" : "https://x.org"),
+          "ordered autolinks exclude punctuation");
+  }
+  const QString multiline = "[one\n  two](<docs/a b> \"title\")";
+  auto parts = AnalyzeSource(multiline, config).runs;
+  Check(parts.size() == 3 && parts[0].link && parts[1].link && parts[2].url &&
+            parts[1].begin == multiline.indexOf("two") &&
+            multiline.mid(parts[2].begin, parts[2].end - parts[2].begin) ==
+                "docs/a b",
+        "multiline label and angle destination");
+  const QString quoted = "> *one\n>   two\nthree*";
+  auto quote = AnalyzeSource(quoted, config).runs;
+  Check(quote.size() == 3 && quote[1].begin == quoted.indexOf("two") &&
+            quote[2].begin == quoted.indexOf("three") &&
+            quote[2].end == quoted.size() - 1,
+        "variable quote prefixes and lazy continuation");
+  const QString definition = "[ref]: https://example.org\n[ref]";
+  auto resolved = AnalyzeSource(definition, config).runs;
+  Check(resolved.size() == 1 && resolved.first().link &&
+            resolved.first().begin == definition.lastIndexOf("ref"),
+        "definition sharing a paragraph with its shortcut");
+  Check(AnalyzeSource("```mermaid\n**x** [x](#y)\n```\n\n"
+                      "<div title=\"**x** [link](#x)\">\n</div>",
+                      config).runs.isEmpty(),
+        "Mermaid and HTML protected with lexing disabled");
+  for (bool mono : {false, true}) {
+    Input input;
+    input.source = "[**bold** *italic*](https://example.org) "
+                   "[local](docs/a.md) [bad](javascript:bad)";
+    input.paper = true;
+    input.style.highlights.mono = mono;
+    auto model = Render(input);
+    auto bold = model.doc->find("bold").charFormat();
+    auto italic = model.doc->find("italic").charFormat();
+    Check(bold.fontWeight() == QFont::Bold && italic.fontItalic() &&
+              bold.fontUnderline() && italic.fontUnderline() &&
+              (!mono || bold.foreground().color() == Qt::black) &&
+              !model.doc->find("local").charFormat().fontUnderline() &&
+              !model.doc->find("bad").charFormat().fontUnderline() &&
+              !model.html.contains("javascript:") &&
+              !model.html.contains("docs/a.md"),
+          "formatted links retain URL policy and print styles");
+  }
+}
+
+void TableChecks(QDir dir) {
+  const auto cases =
+      QJsonDocument::fromJson(Read(dir.filePath("tables.json"))).array();
+  Check(cases.size() == 19, "R4 fixtures");
+  QTemporaryDir temp;
+  QDir results(qEnvironmentVariable("MARKPAD_TABLE_RESULTS", temp.path()));
+  Check(temp.isValid() && results.mkpath("."), "R4 output folder");
+  for (auto value : cases) {
+    const auto item = value.toObject();
+    const auto id = item["id"].toString();
+    const auto base = dir.filePath("tables/" + id);
+    Session s;
+    Check(s.Load(base + ".in.md").isEmpty(), id);
+    s.pos = {int(s.text.body.size()), 0};
+    const FormatRules rules{false, false, false, item["r4"].toBool()};
+    const auto plan = FormatMarkdown(s.Snapshot(), rules);
+    const auto output = results.filePath(id + ".out.md");
+    Check(plan.reason.isEmpty() &&
+              !plan.edits.isEmpty() == item["change"].toBool() &&
+              s.Commit(plan.candidate, output, s.bom).isEmpty() &&
+              Read(output) == Read(base + ".out.md") &&
+              s.pos.a == s.text.body.size() && s.pos.b == 0 &&
+              FormatMarkdown(s.Snapshot(), rules).edits.isEmpty(),
+          id + " R4 bytes and idempotence: " + plan.reason);
+    if (item["change"].toBool()) {
+      s.Undo();
+      Check(!s.CanUndo() && s.text.Encode(s.bom) == Read(base + ".in.md") &&
+                s.pos.a == s.text.body.size() && s.pos.b == 0,
+            id + " R4 undo");
+    }
+  }
+}
+
 void FormattingChecks(QDir dir) {
   Check(formatting::Analyze("- first\n- second").semantic !=
             formatting::Analyze("- first\n\n- second").semantic,
@@ -314,7 +441,8 @@ void MermaidChecks(QDir dir) {
                 rendered.codeBlocks.first().kind == Classify(f) &&
                 rendered.codeBlocks.first().presentation ==
                     Presentation::Listing &&
-                MarkdownDiagnostics(input.source).size() == int(!f.closed),
+                MarkdownDiagnostics("# Title\n\n" + input.source).size() ==
+                    int(!f.closed),
             name + " literal listing");
     }
   }
@@ -353,8 +481,23 @@ void ListingChecks(QDir fixtures) {
             config.Colors(true, false)[Keyword] == QColor("#46236C"),
         "embedded defaults");
   config.Reload();
-  Check(config.error.isEmpty() && config.styles.contains("ink"),
+  Check(config.error.isEmpty() && config.styles.contains("ink") &&
+            config.styles.contains("classic"),
         "external profiles: " + config.error);
+  for (QString id : {"netbeans", "visual-studio"}) {
+    config.id = id;
+    const auto theme = config.styles.value(id);
+    Check(theme.name == (id == "netbeans" ? "NetBeans" : "Visual Studio") &&
+              config.Colors(false, false) == theme.light &&
+              config.Colors(false, true) == theme.dark &&
+              config.Colors(true, true) == theme.paper,
+          id + " installed palettes");
+    config.mono = true;
+    for (auto color : config.Colors(true, false))
+      Check(color == Qt::black, id + " monochrome output");
+    config.mono = false;
+  }
+  config.id = "classic";
   QList<Formula> formulas;
   const auto cases =
       QJsonDocument::fromJson(Read(fixtures.filePath("cases.json"))).array();
@@ -408,6 +551,14 @@ void ListingChecks(QDir fixtures) {
     auto source =
         Text::Parse(QString::fromUtf8(Read(fixtures.filePath(name)))).body;
     const auto fences = CodeFences(source, config, formulas);
+    for (QString id : {"netbeans", "visual-studio"}) {
+      config.id = id;
+      const auto styled = CodeFences(source, config, formulas);
+      Check(styled.size() == fences.size(), name + " fence count");
+      for (int i = 0; i < fences.size(); ++i)
+        Check(styled[i].tokens == fences[i].tokens, name + " tokens " + id);
+    }
+    config.id = "classic";
     Check(!fences.empty() && fences.first().lexer == item["lexer"].toString(),
           name);
     QList<QString> roles(source.size());
@@ -561,7 +712,63 @@ void ListingChecks(QDir fixtures) {
   Check(config.error.isEmpty() && tokens(config).first().role == Plain,
         "removed grammar falls back to plain text");
 }
+void HeadingChecks() {
+  using D = Diagnostic;
+  auto expect = [](QString source, QList<D::Rule> rules) {
+    auto issues = MarkdownDiagnostics(source);
+    QList<D::Rule> actual;
+    for (const auto& d : std::as_const(issues)) {
+      actual.append(d.rule);
+      const auto severity = d.rule == D::HeadingJump ? D::Suggestion : D::Warning;
+      Check(d.severity == severity && !d.message.isEmpty(),
+            "heading severity and message");
+    }
+    Check(actual == rules, "heading sequence: " + source.simplified());
+    return issues;
+  };
+  for (QString clean : {
+           "", "   \n\t\n", "<!-- comment -->", "<!-- multi\nline -->\n",
+           "[ref]: /url", "\n# Title\n\ntext", "# Title\n## A\n## B\n### C\n## D",
+           "# A\n## B\n### C\n#### D\n##### E\n###### F\n## G",
+           "Title\n=====\n## Section\n\nNext\n----",
+           "[ref]: /url\n<!-- comment -->\n# Title",
+           "# Name\n\n```md\n# Code\n```\n\n> #### Quote\n\n## Next",
+           "# Name\n\n- # Item\n\n> [!NOTE]\n> ##### Alert\n\n## Next",
+           "# Name\n\n$$\n# formula\n$$\n\n<div>\n# HTML\n</div>\n\n## Next"})
+    expect(clean, {});
+  auto missing = expect("\n[ref]: /url\nText\nmore", {D::MissingH1});
+  Check(missing[0].line == 3 && missing[0].column == 1 &&
+            missing[0].source.b - missing[0].source.a == 4,
+        "missing H1 selects first visible line after definitions");
+  expect("## Section\n### Part", {D::MissingH1});
+  Check(expect("[ref]: /url\nSection\n---", {D::MissingH1}).first().line == 2,
+        "missing H1 skips definitions before a Setext section");
+  expect("> # Quoted title\n\nText", {D::MissingH1});
+  expect("Intro\n\n# Title\n## Part", {D::MisplacedH1});
+  expect("<!-- pagebreak -->\n# Title", {D::MisplacedH1});
+  expect("<!-- note --> text\n# Title", {D::MisplacedH1});
+  expect("# A\n## B\n# C\n# D", {D::DuplicateH1, D::DuplicateH1});
+  expect("# A\n\nText\n\n### B", {D::HeadingJump});
+  expect("# A\n## B\n#### C\n##### D\n## E\n#### F",
+         {D::HeadingJump, D::HeadingJump});
+  expect("## A\n#### B\n# C\n# D",
+         {D::HeadingJump, D::MisplacedH1, D::DuplicateH1});
+  const QString setext = "<!-- note -->\n\n# 🌿 Название\n\nВторое\n===\n## Далее";
+  auto duplicates = expect(setext, {D::DuplicateH1});
+  const auto& duplicate = duplicates.first();
+  Check(duplicate.line == 5 && duplicate.column == 1 &&
+            duplicate.message.contains('3') &&
+            setext.mid(duplicate.source.a, duplicate.source.b - duplicate.source.a)
+                == "Второе\n===",
+        "Setext selection excludes next heading and names original line");
+  const QString intro = "Intro\n\n  # Late\n";
+  auto late = expect(intro, {D::MisplacedH1});
+  Check(late.first().column == 3 && late.first().source.b == intro.size() - 1,
+        "ATX selection includes markers but excludes indentation and newline");
+}
+
 void DiagnosticChecks(QDir dir) {
+  HeadingChecks();
   auto read = [&](QString file) {
     return Text::Parse(QString::fromUtf8(Read(dir.filePath(file)))).body;
   };
@@ -583,18 +790,19 @@ void DiagnosticChecks(QDir dir) {
   expect(3, Diagnostic::UnclosedFence, "```cpp", 11, 1);
   Check(MarkdownDiagnostics(read("clean.md")).isEmpty(), "fixed document");
   for (QString clean :
-       {"### Section\n## Back\n### Subsection", "Title\n=====\n\n## Subsection",
+       {"## Section\n## Back\n### Subsection",
         "`[x][id]` and $[x][y]$ and \\[x][id] and [prose]",
         "    [text][id]\n    ```", "<!-- [x][id] -->\n\n<div>\n[x][id]\n</div>",
         "[text][A  B] ![alt][a b]\n\n[a b]: /ok", "> ~~~~\n> ~~~\n> ~~~~~\n",
         "a | b\n---|---\nx | y |\nx\n", "a | b\n---|---\n`a\\|b` | c\n",
         "a | b\n---|---\n$a|b$ | c\n", "[one\n\nwhich ends here][missing]",
         "```md\n# Title\n### Example\n[a][b]\na|b\n---|---\nx|y|z\n```"}) {
-    Check(MarkdownDiagnostics(clean).isEmpty(), "no false warning: " + clean);
+    Check(MarkdownDiagnostics("# Title\n\n" + clean).isEmpty(),
+          "no false warning: " + clean);
   }
   for (QString sample : {"```", "~~~~\nx\n~~~", "> ```\n> code\noutside",
                          "- ```python\n  pass\n\noutside"}) {
-    auto result = MarkdownDiagnostics(sample);
+    auto result = MarkdownDiagnostics("# Title\n\n" + sample);
     Check(
         result.size() == 1 && result.first().rule == Diagnostic::UnclosedFence,
         "opening fence: " + sample);
@@ -602,18 +810,19 @@ void DiagnosticChecks(QDir dir) {
   for (QString sample : {"[имя][]", "![alt][id]", "[**bold**][missing]",
                          "[two\nlines][id]", "[name][two\nlines]"}) {
     auto result = MarkdownDiagnostics(sample);
-    Check(result.size() == 1 &&
-              result.first().rule == Diagnostic::MissingReference &&
-              result.first().source.a == 0 &&
-              result.first().source.b == sample.size(),
+    Check(result.size() == 2 && result.first().rule == Diagnostic::MissingH1 &&
+              result.last().rule == Diagnostic::MissingReference &&
+              result.last().source.a == 0 &&
+              result.last().source.b == sample.size(),
           "explicit reference: " + sample);
   }
   auto table = MarkdownDiagnostics("> A|B\n> -|-\n> a|b|c|d\n");
-  Check(table.size() == 1 && table.first().rule == Diagnostic::ExtraCells &&
-            table.first().line == 3 && table.first().column == 7,
+  Check(table.size() == 2 && table.first().rule == Diagnostic::MissingH1 &&
+            table.last().rule == Diagnostic::ExtraCells &&
+            table.last().line == 3 && table.last().column == 7,
         "multiple discarded cells inside quote");
   auto indented = MarkdownDiagnostics("  A|B\n  -|-\na|b|c\n");
-  Check(indented.size() == 1 && indented.first().column == 5,
+  Check(indented.size() == 2 && indented.last().column == 5,
         "row indentation independent of table header");
 }
 void BlockSpacingChecks() {
@@ -876,6 +1085,8 @@ int main(int argc, char** argv) {
   MermaidChecks(dir.filePath("mermaid"));
   MermaidChecks(dir.filePath("1.0.7/classification"));
   FormattingChecks(dir.filePath("1.0.7/format"));
+  TableChecks(dir.filePath("1.0.11"));
+  InlineChecks(dir.filePath("1.0.11"));
 #ifdef MARKPAD_MERMAN
   DiagramChecks(dir.filePath("1.0.7/diagrams"));
 #endif

@@ -25,6 +25,20 @@
 #include "editor.h"
 
 namespace {
+constexpr QPageSize::PageSizeId paperSizes[] = {
+    QPageSize::A4, QPageSize::A5, QPageSize::B5, QPageSize::Letter};
+
+QString PaperKey(QPageSize::PageSizeId id) {
+  // Qt's PPD key for ISO B5 differs from the profile identifier.
+  return id == QPageSize::B5 ? QStringLiteral("B5") : QPageSize::key(id);
+}
+
+QPageSize Paper(const QString& key) {
+  for (auto id : paperSizes)
+    if (PaperKey(id) == key) return QPageSize(id);
+  return QPageSize(QPageSize::A4);
+}
+
 const QStringList formulaFonts{"normal", "bold", "italic", "bold-italic"};
 // These commands are handled directly by the editors rather than QActions.
 bool EditorShortcut(const QKeySequence& key) {
@@ -103,8 +117,10 @@ void Preferences::Load() {
   style.leading = s.value("leading", 115).toInt();
   style.alignment =
       Qt::Alignment(s.value("alignment", int(Qt::AlignLeft)).toInt());
-  style.page.setPageSize(QPageSize(
-      s.value("letter", false).toBool() ? QPageSize::Letter : QPageSize::A4));
+  const auto key = s.contains("paperSize")
+                       ? s.value("paperSize").toString()
+                       : s.value("letter", false).toBool() ? "Letter" : "A4";
+  style.page.setPageSize(Paper(key));
   style.page.setOrientation(s.value("landscape", false).toBool()
                                 ? QPageLayout::Landscape
                                 : QPageLayout::Portrait);
@@ -177,7 +193,7 @@ void Preferences::Store() const {
   s.setValue("leading", style.leading);
   s.setValue("indent", style.indent);
   s.setValue("alignment", int(style.alignment));
-  s.setValue("letter", style.page.pageSize().id() == QPageSize::Letter);
+  s.setValue("paperSize", PaperKey(style.page.pageSize().id()));
   s.setValue("landscape", style.page.orientation() == QPageLayout::Landscape);
   auto m = style.page.margins();
   s.setValue("margins", QVariantList{m.left(), m.top(), m.right(), m.bottom()});
@@ -239,7 +255,7 @@ void Window::Settings() {
   toggle(markdown, tr("R2: Separate headings with blank lines"),
          next.formatRules[1]);
   toggle(markdown, tr("R3: Collapse extra blank lines"), next.formatRules[2]);
-  toggle(markdown, tr("R4: Normalize simple table padding"),
+  toggle(markdown, tr("R4: Space table separators and simple cells"),
          next.formatRules[3]);
   auto* showDiagrams =
       toggle(markdown, tr("Show Mermaid diagrams"), next.mermaid);
@@ -413,8 +429,17 @@ void Window::Settings() {
                      tr("Show explicit line breaks"),
                      tr("Show paragraph ends")};
   for (int i = 0; i < 4; ++i) toggle(formatted, labels[i], next.marks[i]);
-  auto* size = choice(page, tr("Paper"), {"A4", tr("Letter")},
-                      next.style.page.pageSize().id() == QPageSize::Letter);
+  auto* size = new QComboBox;
+  size->setObjectName("paperSize");
+  for (auto id : paperSizes) {
+    const auto key = PaperKey(id);
+    size->addItem(id == QPageSize::Letter ? tr("Letter")
+                  : id == QPageSize::B5   ? tr("B5 (ISO)")
+                                          : key,
+                  key);
+  }
+  size->setCurrentIndex(size->findData(PaperKey(next.style.page.pageSize().id())));
+  page->addRow(tr("Paper"), size);
   auto* orientation =
       choice(page, tr("Orientation"), {tr("Portrait"), tr("Landscape")},
              next.style.page.orientation() == QPageLayout::Landscape);
@@ -496,7 +521,7 @@ void Window::Settings() {
     st.indent = indent->value();
     st.alignment = alignments.value(align->currentIndex(), Qt::AlignLeft);
     st.page = QPageLayout(
-        QPageSize(size->currentIndex() ? QPageSize::Letter : QPageSize::A4),
+        Paper(size->currentData().toString()),
         orientation->currentIndex() ? QPageLayout::Landscape
                                     : QPageLayout::Portrait,
         {}, QPageLayout::Millimeter);
@@ -504,7 +529,8 @@ void Window::Settings() {
                              double(right->value()),
                              double(bottom->value())}) ||
         st.page.paintRectPoints().width() < 36 ||
-        st.page.paintRectPoints().height() < 48) {
+        st.page.paintRectPoints().height() < 36) {
+      tabs->setCurrentIndex(pageIndex);
       Error(tr("These margins leave too little space for the document."));
       return;
     }

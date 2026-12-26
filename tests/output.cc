@@ -1,6 +1,7 @@
 #include <QAbstractTextDocumentLayout>
 #include <QAction>
 #include <QApplication>
+#include <QBuffer>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -9,11 +10,40 @@
 #include <QPrintEngine>
 #include <QPrinter>
 #include <QPrinterInfo>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
 
 #include "editor.h"
+#include "paper.h"
+
+static void PdfSize(const Input& input, QSizeF expected) {
+  auto model = Render(input);
+  QBuffer buffer;
+  buffer.open(QIODevice::WriteOnly);
+  {
+    QPdfWriter writer(&buffer);
+    auto layout = input.style.page;
+    layout.setMode(QPageLayout::FullPageMode);
+    writer.setPageLayout(layout);
+    writer.setResolution(720);
+    if (!PaintPages(writer, *model.doc, input.style, 1)) qFatal("PDF export");
+  }
+  const auto pdf = QString::fromLatin1(buffer.data());
+  const QRegularExpression box(
+      R"(/MediaBox\s*\[\s*0(?:\.0+)?\s+0(?:\.0+)?\s+([\d.]+)\s+([\d.]+))");
+  auto pages = box.globalMatch(pdf);
+  int count = 0;
+  while (pages.hasNext()) {
+    const auto match = pages.next();
+    if (qAbs(match.captured(1).toDouble() - expected.width()) > 1 ||
+        qAbs(match.captured(2).toDouble() - expected.height()) > 1)
+      qFatal("Wrong PDF paper dimensions");
+    ++count;
+  }
+  if (count < 2 || count != model.doc->pageCount()) qFatal("PDF page count");
+}
 
 static int AlertPages(QDir dir, bool print) {
   if (!QDir().mkpath("alert-pagination") ||
@@ -146,6 +176,10 @@ static int AlertPages(QDir dir, bool print) {
 // Explicitly invoked only under an isolated queue or Microsoft Print to PDF.
 int main(int argc, char** argv) {
   QApplication app(argc, argv);
+  if (argc == 3 && QString(argv[1]) == "--paper") {
+    CheckPaperSizes(argv[2], PdfSize);
+    return 0;
+  }
   if (argc >= 3 && QString(argv[1]) == "--alerts")
     return AlertPages(QFileInfo(argv[2]).absoluteFilePath(),
                       argc == 4 && QString(argv[3]) == "--print");

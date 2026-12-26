@@ -28,12 +28,14 @@
 #include <QTest>
 #include <QTextBlock>
 #include <QTextBrowser>
+#include <QTextDocumentFragment>
 #include <QToolBar>
 #include <QToolButton>
 #include <QToolTip>
 #include <QTreeWidget>
 
 #include "editor.h"
+#include "source_bench.h"
 
 namespace {
 void Check(bool condition, const char* name) {
@@ -424,11 +426,12 @@ void AlertWorkflow(QDir dir, QDir temp) {
         "error restores alert listing");
   auto* rows = w.findChild<QTreeWidget*>("diagnosticsList");
   Check(QTest::qWaitFor([&] {
-          return rows->isEnabled() && rows->topLevelItemCount() == 1;
+          return rows->isEnabled() && rows->topLevelItemCount() == 2 &&
+                 rows->topLevelItem(0)->text(3).contains("H1");
         }),
         "alert error appears in F8");
   auto issue = surface->model.diagramIssues.first().source;
-  rows->itemActivated(rows->topLevelItem(0), 0);
+  rows->itemActivated(rows->topLevelItem(1), 0);
   auto at = source->document()->findBlock(issue.a);
   Check(source->textCursor().selectionStart() == issue.a &&
             at.text().startsWith("> ") && issue.a >= at.position() + 2,
@@ -776,6 +779,98 @@ void SplitChecks(QDir fixtures, QDir temp) {
 }
 }  // namespace
 
+static QTextCharFormat SourceFormat(QPlainTextEdit* source, int pos) {
+  const auto block = source->document()->findBlock(pos);
+  const int local = pos - block.position();
+  for (auto range : block.layout()->formats())
+    if (range.start <= local && local < range.start + range.length)
+      return range.format;
+  return {};
+}
+
+static void InlineWorkflow(QDir fixtures, QDir temp) {
+  QSettings().clear();
+  Window w;
+  w.show();
+  auto* source = w.findChild<QPlainTextEdit*>("source");
+  auto path = temp.filePath("inline.md");
+  auto load = [&](const QString& text) {
+    Check(AtomicWrite(path, text.toUtf8()).isEmpty(), "inline setup");
+    w.Start(path);
+    QApplication::processEvents();
+  };
+  load("[sample](#x)");
+  const auto ink = SourceFormat(source, 1).foreground();
+  Check(ink.style() == Qt::SolidPattern, "source link foreground");
+  const auto cases = QJsonDocument::fromJson(
+      Read(fixtures.filePath("1.0.11/inline.json"))).array();
+  for (QJsonValue item : cases) {
+    const auto text = item["markdown"].toString();
+    load(text);
+    Run(w, "mode0");
+    for (int mode : {0, 1, 2}) {
+      if (mode) {
+        w.findChild<QAction*>("mode" + QString::number(mode))->trigger();
+        QApplication::processEvents();
+      }
+      for (QJsonValue probe : item["checks"].toArray()) {
+        auto flags = probe["flags"].toArray();
+        for (int p = probe["begin"].toInt(); p < probe["end"].toInt(); ++p) {
+          const auto fmt = SourceFormat(source, p);
+          if ((fmt.fontWeight() >= QFont::Bold) != flags.contains("b") ||
+              fmt.fontItalic() != flags.contains("i") ||
+              fmt.fontUnderline() != flags.contains("link") ||
+              (fmt.foreground() == ink) !=
+                  (flags.contains("link") || flags.contains("url")))
+            qFatal("Wrong QTextLayout: %s at %d, mode %d",
+                   qPrintable(item["id"].toString()), p, mode);
+        }
+      }
+      Check(source->toPlainText() == text && !w.Document().Dirty() &&
+                !w.Document().CanUndo() && !source->isReadOnly() &&
+                (!mode || w.findChild<Surface*>()->readOnly),
+            "inline styles preserve source and history");
+      if (mode) Run(w, "mode0");
+    }
+  }
+  load("*first\nsecond");
+  source->moveCursor(QTextCursor::End);
+  source->insertPlainText("*");
+  auto italic = [&] { return SourceFormat(source, 1).fontItalic(); };
+  Check(QTest::qWaitFor(italic), "update earlier line on close");
+  Run(w, "undo");
+  Check(QTest::qWaitFor([&] { return !italic(); }), "undo emphasis");
+  Run(w, "redo");
+  Check(QTest::qWaitFor(italic), "redo emphasis");
+  Run(w, "undo");
+  load("[one][id] and [id]");
+  source->moveCursor(QTextCursor::End);
+  source->insertPlainText("\n\n[id]: https://example.org");
+  auto linked = [&] {
+    return SourceFormat(source, 1).fontUnderline() &&
+           SourceFormat(source, 15).fontUnderline();
+  };
+  Check(QTest::qWaitFor(linked), "reference definition updates earlier uses");
+  Run(w, "undo");
+  Check(QTest::qWaitFor([&] {
+          return !SourceFormat(source, 1).fontUnderline() &&
+                 !SourceFormat(source, 15).fontUnderline();
+        }), "undo definition");
+  Run(w, "redo");
+  Check(QTest::qWaitFor(linked), "redo definition");
+  Run(w, "undo");
+  load("[**bold** and `code`](#id) **a $x*y*z$ b**");
+  Check(!SourceFormat(source, 1).fontUnderline() &&
+            SourceFormat(source, 3).fontUnderline() &&
+            !SourceFormat(source, 15).fontUnderline() &&
+            SourceFormat(source, 32).fontWeight() < QFont::Bold,
+        "markers, code and formulas retain their own styling");
+  source->selectAll();
+  Run(w, "copy");
+  Check(QApplication::clipboard()->text() == source->toPlainText(),
+        "copy styled Markdown preserves markup");
+}
+
 int main(int argc, char** argv) {
   QApplication app(argc, argv);
   QTemporaryDir dir;
@@ -783,8 +878,66 @@ int main(int argc, char** argv) {
   qputenv("MARKPAD_PROFILE", dir.path().toUtf8());
   QSettings::setDefaultFormat(QSettings::IniFormat);
   QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
+  if (qEnvironmentVariableIsSet("MARKPAD_SOURCE_BENCH"))
+    return SourceBenchmark(dir);
+  {
+    QSettings settings;
+    Preferences prefs;
+    prefs.Load();
+    Check(prefs.style.page.pageSize().id() == QPageSize::A4, "default A4");
+    for (bool letter : {false, true}) {
+      settings.setValue("letter", letter);
+      prefs.Load();
+      Check(prefs.style.page.pageSize().id() ==
+                    (letter ? QPageSize::Letter : QPageSize::A4) &&
+                !settings.contains("paperSize"),
+            "read legacy paper without rewriting profile");
+    }
+    for (QString key : {"A4", "A5", "B5", "Letter", "unknown"}) {
+      settings.setValue("paperSize", key);
+      prefs.Load();
+      const auto expected = key == "unknown" ? QString("A4") : key;
+      const auto page = prefs.style.page.pageSize();
+      Check(key == "B5" ? page.id() == QPageSize::B5
+                        : page.key() == expected,
+            "paper priority");
+      prefs.Store();
+      Check(settings.value("paperSize") == expected, "persist paper");
+    }
+    settings.clear();
+  }
   QDir fixtures(argv[1]);
   qInfo() << qVersion() << app.platformName();
+  InlineWorkflow(fixtures, dir.path());
+  QSettings().clear();
+  for (QString id : {"bom", "multitable"}) {
+    Preferences prefs;
+    prefs.Load();
+    prefs.formatOnSave = true;
+    prefs.Store();
+    const auto base = fixtures.filePath("1.0.11/tables/" + id);
+    const auto original = Read(base + ".in.md");
+    const auto path = dir.filePath(id + ".md");
+    Check(AtomicWrite(path, original).isEmpty(), "R4 workflow setup");
+    Window w;
+    w.show();
+    w.Start(path);
+    auto* source = w.findChild<QPlainTextEdit*>("source");
+    auto cursor = source->textCursor();
+    cursor.movePosition(QTextCursor::End);
+    cursor.setPosition(0, QTextCursor::KeepAnchor);
+    source->setTextCursor(cursor);
+    Run(w, "save");
+    Check(Read(path) == Read(base + ".out.md") &&
+              w.Document().pos.a > w.Document().pos.b,
+          "R4 format on save with reverse selection");
+    Run(w, "undo");
+    Check(w.Document().text.Encode(w.Document().bom) == original &&
+              w.Document().pos.a == w.Document().text.body.size() &&
+              w.Document().pos.b == 0 && !w.Document().CanUndo(),
+          "R4 undo restores bytes and selection");
+  }
+  QSettings().clear();
   WordWorkflow(fixtures.filePath("1.0.9"));
   AlertWorkflow(fixtures.filePath("1.0.8"), dir.path());
   SplitChecks(fixtures, dir.path());
@@ -857,6 +1010,56 @@ int main(int argc, char** argv) {
           "click selects discarded table text");
     w.Start(fixtures.filePath("1.0.6/clean.md"));
     Check(ready(0), "new document clears previous diagnostics");
+    const auto headings = dir.filePath("headings.md");
+    const auto bytes = QByteArray::fromHex("efbbbf") +
+                       QString("\r\n# 🌿 Название\r\n\r\nВторое\r\n===\r\n"
+                               "### Подраздел\r\n").toUtf8();
+    Check(AtomicWrite(headings, bytes).isEmpty(), "heading workflow setup");
+    w.Start(headings);
+    Check(ready(2) && rows->topLevelItem(0)->text(1) == "4:1" &&
+              rows->topLevelItem(0)->text(3).contains("line 2") &&
+              rows->topLevelItem(1)->text(1) == "6:1",
+          "duplicate title and skipped level after BOM and CRLF");
+    run("mode2");
+    rows->setCurrentItem(rows->topLevelItem(0));
+    QTest::keyClick(rows, Qt::Key_Return);
+    Check(source->textCursor().selection().toPlainText() == "Второе\n===" &&
+              w.findChild<Surface*>()->readOnly && !w.Document().Dirty() &&
+              w.Document().text.Encode(w.Document().bom) == bytes,
+          "F8 selects just the duplicate Setext title in MP");
+    source->insertPlainText("Второе\n---");
+    Check(!rows->isEnabled() && ready(0), "changing H1 to H2 fixes both issues");
+    run("undo");
+    Check(ready(2) && w.Document().text.Encode(w.Document().bom) == bytes,
+          "undo restores both heading issues and original bytes");
+    run("redo");
+    Check(ready(0), "redo refreshes heading diagnostics");
+    run("undo");
+    Check(ready(2), "restore clean heading fixture");
+    run("mode0");
+    for (QString text : {"Intro\n\n# Title", "Intro\n\n## Section"}) {
+      Check(AtomicWrite(headings, text.toUtf8()).isEmpty(), "title fixture");
+      w.Start(headings);
+      Check(ready(1), "one title warning");
+      rows->itemActivated(rows->topLevelItem(0), 0);
+      Check(source->textCursor().selectedText() ==
+                    (text.contains("##") ? "Intro" : "# Title") &&
+                !w.Document().Dirty() && !w.Document().CanUndo(),
+            "jump to misplaced or missing title without editing");
+    }
+    Check(AtomicWrite(headings, "# Title\n### Section").isEmpty(),
+          "heading jump fixture");
+    w.Start(headings);
+    Check(ready(1) && rows->topLevelItem(0)->text(3).contains("H2"),
+          "suggest H2 after H1");
+    source->setTextCursor(source->document()->find("###"));
+    source->insertPlainText("##");
+    Check(ready(0), "fix skipped level");
+    run("undo");
+    Check(ready(1), "undo restores heading jump");
+    run("redo");
+    Check(ready(0), "redo removes heading jump");
+    run("undo");
     run("diagnostics");
     Check(!rows->isVisible(), "diagnostics hidden");
     QSettings().clear();
@@ -944,6 +1147,8 @@ int main(int argc, char** argv) {
         dlg->findChild<QPushButton*>("reloadStyles")->click();
         auto* box = dlg->findChild<QComboBox*>("highlightStyle");
         box->setCurrentIndex(box->findData("ink"));
+        auto* paper = dlg->findChild<QComboBox*>("paperSize");
+        paper->setCurrentIndex(paper->findData("B5"));
         dlg->findChild<QComboBox*>("highlightOutput")->setCurrentIndex(1);
         dlg->findChild<QDialogButtonBox*>()
             ->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)
@@ -952,6 +1157,9 @@ int main(int argc, char** argv) {
       run("settings");
       Preferences restored;
       restored.Load();
+      Check(restored.style.page.pageSize().id() ==
+                (accept ? QPageSize::B5 : QPageSize::A4),
+            "ISO B5 respects OK and Cancel");
       Check(keyword(editor->document()) ==
                 (accept ? restored.style.highlights.Colors(false, dark)[listing::Type]
                         : ink),

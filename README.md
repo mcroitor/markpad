@@ -46,17 +46,18 @@ page of its own. When you finish, the source is still a single `.md` file.
 ### Rich Content
 
 - Write inline and display formulas, draw Mermaid diagrams and add images or tables.
-- **New in 1.0.10:** [Add a highlighting language](docs/quick-start.md#add-a-programming-language) by editing a JSON file and reloading it. Choose from ten built-in languages, including YAML, XML and HTML.
+- See bold, italic and underlined link labels in Markdown while keeping the original syntax visible.
+- [Add a highlighting language](docs/quick-start.md#add-a-programming-language) by editing a JSON file and reloading it. Choose from ten built-in languages, including YAML, XML and HTML.
 - Use GitHub Alerts for tips, warnings and other callouts.
 
 ### Document Layout
 
-- Set paper size, orientation and margins. Insert page breaks where a new section should begin.
+- Choose A4, A5, ISO B5 or Letter, set orientation and margins, and insert page breaks where a new section should begin.
 - Choose fonts, line and paragraph spacing, headers, footers and page numbering.
 
 ### Export and Printing
 
-- Export to PDF or HTML, or print through the system print dialog. Choose color or monochrome code highlighting for PDF and print.
+- Export to PDF or HTML, or print through the system print dialog. Choose Classic, Ink, Visual Studio or NetBeans for code highlighting, with a monochrome option for PDF and print.
 - [Import and export Word documents](docs/quick-start.md#word-documents) locally. Review conversion losses before importing. Export editable headings, paragraphs, lists and tables.
 
 ## Screenshots

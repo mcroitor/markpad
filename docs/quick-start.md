@@ -4,7 +4,8 @@
 
 Open a Markdown file with **Ctrl+O**. From the source view, press **Alt+3**
 to see a page preview. Press **Alt+1** to edit directly on the page.
-Choose **Edit → Settings → Page** to check paper and margins, then
+Choose **Edit → Settings → Page** to set the paper size (A4, A5, ISO B5
+or Letter), orientation and margins, then
 **File → Export → PDF** to save a copy for printing.
 
 ## Word documents
@@ -36,6 +37,12 @@ Use the toolbar or **View → Switch Mode** to toggle panes:
 - **Alt+1** — edit Markdown source. Press **F9** to navigate headings, tables, images and links.
 - **Alt+2** — continuous layout.
 - **Alt+3** — page layout with print margins and page breaks.
+
+Markdown keeps all markers visible. For example, in `[**Guide**](guide.md)`
+the label is bold and underlined, and the address is colored. Reference
+links update when you add or remove their definitions. Highlighting shows
+the Markdown syntax; Markpad does not check whether a destination exists.
+Disabling code highlighting leaves emphasis and links in prose visible.
 
 From Markdown, press **Alt+3** to see pages on the right. Press **Alt+2**
 to change that preview to continuous layout. Drag the divider to resize
@@ -89,7 +96,10 @@ marker or change a block boundary, edit the source directly.
 
 Press **Ctrl+Alt+L** in any layout to format the whole document. In
 **Settings → Markdown**, choose heading spacing, blank lines around
-headings, removal of excess blank lines or padding in simple tables.
+headings, removal of excess blank lines or table spacing. R4 adds one
+space on each side of a separator pipe, as in `| --- | ---: |`, and
+pads simple cells. In tables with links, code or empty cells, only the
+separator row changes. Tables with extra cells are skipped.
 An unclosed fence prevents formatting. Code inside fences stays unchanged.
 **Format on save** is off by default. After saving, Undo restores the previous
 text in the editor; save again to update the file.
@@ -118,11 +128,17 @@ its line and column (starting at 1), and a description. Click a row or
 select it and press **Enter** to select the fragment in Markdown. If only
 the formatted document was visible, Markdown opens beside it.
 
+- **Warning:** a document with content needs exactly one H1 as its first
+  block. Blank lines, standalone HTML comments and link definitions may
+  precede it. An explicit page break counts as content.
 - **Warning:** a code block has no closing fence, an explicit reference
   such as `[text][label]` or `[text][]` lacks a definition, or a table row
   contains more cells than its header. Extra cells are omitted from the
   formatted document. Escape a literal pipe in a table cell as `\|`.
-- **Suggestion:** consecutive headings skip a level, for example H1 to H3.
+- **Suggestion:** a subsection skips a level, for example H1 to H3.
+  H2 → H2 and H4 → H2 are fine. Both `#` headings and underlined headings
+  (Setext) count. Headings inside quotes, alerts and lists do not affect
+  the document hierarchy.
 
 After an edit the list is disabled briefly until the new results are ready.
 Diagnostics never change your file or prevent saving. Press **F8** again
@@ -185,8 +201,9 @@ The style and size (6–120 pt) belong to your profile, not the Markdown file.
 
 ## Code highlighting
 
-Choose **Edit → Settings → Code highlighting**. Select Classic (default) or
-Ink, check the example and press OK. The first word after a fence of backticks
+Choose **Edit → Settings → Code highlighting**. Select Classic (default),
+Ink, Visual Studio or NetBeans, check the example and press OK.
+The first word after a fence of backticks
 or tildes selects the language. For example:
 
 ```cpp

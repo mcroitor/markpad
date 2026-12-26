@@ -66,6 +66,22 @@ struct Alert {
 QString AlertTitle(AlertKind kind);
 QColor AlertColor(AlertKind kind, bool dark);
 QList<Alert> MarkdownAlerts(const QString& source);
+// Half-open UTF-16 positions in the exact source snapshot passed to AnalyzeSource.
+struct SourceRun {
+  int begin, end;
+  bool bold, italic;
+  bool link = false, url = false;
+  bool operator==(const SourceRun&) const = default;
+};
+struct SourceAnalysis {
+  QList<SourceRun> runs;
+  // Zero-based, single-line top-level paragraphs without shared definitions.
+  QSet<int> independent;
+  QList<Formula> formulas;
+  QList<Alert> alerts;
+  QList<listing::Fence> fences;
+};
+SourceAnalysis AnalyzeSource(const QString& source, const listing::Config& config);
 bool ChangeAlert(Session& session, AlertKind kind);
 struct Rendered {
   QList<Alert> alerts;
@@ -134,7 +150,10 @@ struct Diagnostic {
     HeadingJump,
     MissingReference,
     ExtraCells,
-    Mermaid
+    Mermaid,
+    MissingH1,
+    MisplacedH1,
+    DuplicateH1
   } rule;
   enum Severity { Warning, Suggestion } severity;
   Selection source;  // Half-open UTF-16 range in the normalized source.
